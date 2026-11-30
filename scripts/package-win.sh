@@ -23,8 +23,8 @@ node -e "const p=require('$ROOT/package.json'); const o={name:p.name,productName
 cp -r "$ROOT/electron" "$ROOT/dist" "$STAGE/$APP/resources/app/"
 rm -f "$STAGE/$APP/resources/app/dist/"*.map
 cp "$ROOT/dist/icon.ico" "$STAGE/$APP/resources/icon.ico"
+APPDIR="$STAGE/$APP/resources/app"
 if [ "$TRIAL_DAYS" -gt 0 ]; then
-  APPDIR="$STAGE/$APP/resources/app"
   sed -i "s/^const TRIAL_DAYS = 0;/const TRIAL_DAYS = $TRIAL_DAYS;/" "$APPDIR/electron/main.js"
   grep -q "^const TRIAL_DAYS = $TRIAL_DAYS;" "$APPDIR/electron/main.js"
   # no developer tools in the trial edition
@@ -34,15 +34,20 @@ if [ "$TRIAL_DAYS" -gt 0 ]; then
     const esb = require(require.resolve('esbuild', { paths: ['$ROOT', ...(process.env.NODE_PATH || '').split(':').filter(Boolean)] }));
     esb.buildSync({ entryPoints: ['$APPDIR/electron/main.js'], bundle: true, platform: 'node', format: 'cjs', external: ['electron'], minify: true, legalComments: 'none', outfile: '$APPDIR/electron/main.min.js', target: 'node22' });
     esb.buildSync({ entryPoints: ['$APPDIR/electron/preload.js'], bundle: false, platform: 'node', format: 'cjs', minify: true, legalComments: 'none', outfile: '$APPDIR/electron/preload.min.js', target: 'node22' });"
-  mv "$APPDIR/electron/main.min.js" "$APPDIR/electron/main.js"; mv "$APPDIR/electron/preload.min.js" "$APPDIR/electron/preload.js"; rm -f "$APPDIR/electron/licence.js"
-  # pack into app.asar and lock the executable to it (Electron fuses: no RunAsNode, no NODE_OPTIONS, no --inspect, asar only)
-  node "$ROOT/scripts/asar-pack.mjs" "$APPDIR" "$STAGE/$APP/resources/app.asar"
-  rm -rf "$APPDIR"
-  python3 "$ROOT/scripts/fuses.py" "$STAGE/$APP/$APP.exe" 000001011
+  mv "$APPDIR/electron/main.min.js" "$APPDIR/electron/main.js"; mv "$APPDIR/electron/preload.min.js" "$APPDIR/electron/preload.js"
+  rm -f "$APPDIR/electron/licence.js" "$APPDIR/electron/files.js" "$APPDIR/electron/ratepack.js" "$APPDIR/electron/keys.js"
 else
-  rm -f "$STAGE/$APP/resources/app/electron/licence.js"
+  rm -f "$APPDIR/electron/licence.js" # the full edition has no trial code
 fi
+# both editions: one app.asar (fewer files to install and scan) and the executable locked to it (Electron fuses:
+# no RunAsNode, no NODE_OPTIONS, no --inspect, load the app only from app.asar)
+node "$ROOT/scripts/asar-pack.mjs" "$APPDIR" "$STAGE/$APP/resources/app.asar"
+rm -rf "$APPDIR"
+python3 "$ROOT/scripts/fuses.py" "$STAGE/$APP/$APP.exe" 000001011
 cp "$ROOT/installer/install.ps1" "$ROOT/installer/uninstall.ps1" "$ROOT/installer/Install.cmd" "$STAGE/"
+# the installer shows and registers the version of package.json
+sed -i "s/^\$Version  = '[^']*'/\$Version  = '$VERSION'/" "$STAGE/install.ps1"
+grep -q "^\$Version  = '$VERSION'" "$STAGE/install.ps1"
 mkdir -p "$STAGE/Samples"
 node --input-type=module -e "
 import fs from 'node:fs';

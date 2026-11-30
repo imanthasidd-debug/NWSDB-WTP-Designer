@@ -5,7 +5,7 @@ import * as D3M from '../../core/d3.js';
 import { DN, G, fmt, fmtAuto, hwLoss, vel } from '../../core/util.js';
 import { DOsat, mu, nu, pHs, rho, stability, stokes, lsiText, pVap } from '../../core/water.js';
 import JSZip from 'jszip';
-import { h, icon, modal, toast } from '../dom.js';
+import { busy, h, icon, modal, toast } from '../dom.js';
 import { canExport, edition, fmtDate, licenceDialog } from '../edition.js';
 import { CREDIT, bannerImg } from '../brand.js';
 import { APP, VERSION } from '../version.js';
@@ -13,7 +13,17 @@ import { diagnosticsText } from '../diag.js';
 import { RATES, checkRatePack } from '../../core/ratebook.js';
 import { REPORT_SECTIONS, buildReport } from '../report.js';
 import { locate } from '../locate.js';
-import { card, chartCard, checksTable, exportSheetsPDF, kpis, saveFile, statusBadge, table } from '../results.js';
+import {
+  card,
+  chartCard,
+  checksTable,
+  csvText,
+  exportSheetsPDF,
+  kpis,
+  saveFile,
+  statusBadge,
+  table,
+} from '../results.js';
 import { PAGES } from './registry.js';
 import { buildWorkbook } from '../xlsx.js';
 import { navigate, resetCriteria, saveSettings, setCriteria, store } from '../store.js';
@@ -59,27 +69,30 @@ export const report = {
     );
     const exportPDF = async () => {
       if (!canExport()) return;
-      const html = buildReport(st.opts);
-      const name = (store.project.inputs.setup.code || 'WTP') + '-design-report.pdf';
-      if (window.wtp?.exportPDF) {
-        toast('Generating PDF…', 'file');
-        const p = await window.wtp.exportPDF(html, name, store.project.inputs.setup.name);
-        if (p) toast('Report saved: ' + p.split(/[\\/]/).pop());
-      } else {
+      if (!window.wtp?.exportPDF) {
         const w = frame.contentWindow;
         w.focus();
         w.print();
+        return;
       }
+      await busy('Preparing the design report…', async () => {
+        const html = buildReport(st.opts);
+        const name = (store.project.inputs.setup.code || 'WTP') + '-design-report.pdf';
+        const p = await window.wtp.exportPDF(html, name, store.project.inputs.setup.name);
+        if (p) toast('Report saved: ' + p.split(/[\\/]/).pop());
+      });
     };
-    const exportXLSX = async () => {
-      const data = await buildWorkbook();
-      saveFile(
-        (store.project.inputs.setup.code || 'WTP') + '-design.xlsx',
-        new Blob([data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
-        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      );
-    };
-    const exportDrawings = async () => {
+    const exportXLSX = () =>
+      busy('Preparing the Excel workbook…', async () => {
+        const data = await buildWorkbook();
+        await saveFile(
+          (store.project.inputs.setup.code || 'WTP') + '-design.xlsx',
+          new Blob([data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        );
+      });
+    const exportDrawings = () => busy('Preparing the drawings (DXF + SVG)…', drawingsZip);
+    const drawingsZip = async () => {
       const r = store.results;
       const zip = new JSZip();
       const sheets = packSheets(r, store.project);
@@ -97,27 +110,28 @@ export const report = {
       });
       zip.file(
         'drawing-register.csv',
-        [
-          'Sheet,Drawing number,Title,Scale (A3)',
-          ...sheets.map((sh, i) => `${i + 1},${sh.number},"${sh.title}",${sh.scale ? '1:' + sh.scale : 'NTS'}`),
-        ].join('\n'),
+        csvText([
+          ['Sheet', 'Drawing number', 'Title', 'Scale (A3)'],
+          ...sheets.map((sh, i) => [i + 1, sh.number, sh.title, sh.scale ? '1:' + sh.scale : 'NTS']),
+        ]),
       );
       zip.file('A3-drawing-pack.html', packHTML(sheets, store.project.inputs.setup.name + ' – drawings'));
       const data = await zip.generateAsync({ type: 'uint8array' });
-      saveFile(
+      await saveFile(
         (store.project.inputs.setup.code || 'WTP') + '-drawings.zip',
         new Blob([data], { type: 'application/zip' }),
         'application/zip',
       );
     };
-    const exportPack = () => {
-      const sheets = packSheets(store.results, store.project);
-      exportSheetsPDF(
-        packHTML(sheets, store.project.inputs.setup.name + ' – drawings'),
-        (store.project.inputs.setup.code || 'WTP') + '-A3-drawings.pdf',
-        store.project.inputs.setup.name,
-      );
-    };
+    const exportPack = () =>
+      busy('Preparing the A3 drawing pack…', () => {
+        const sheets = packSheets(store.results, store.project);
+        return exportSheetsPDF(
+          packHTML(sheets, store.project.inputs.setup.name + ' – drawings'),
+          (store.project.inputs.setup.code || 'WTP') + '-A3-drawings.pdf',
+          store.project.inputs.setup.name,
+        );
+      });
     setTimeout(refresh, 30);
     return [
       kpis([

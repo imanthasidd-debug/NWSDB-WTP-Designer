@@ -1,6 +1,6 @@
 // Operation & maintenance pages (v1.8): jar-test dose calculator, backwash & chemical-stock planner, O&M manual.
 import { fmt } from '../../core/util.js';
-import { h, icon, toast } from '../dom.js';
+import { busy, h, icon, toast } from '../dom.js';
 import { card, chartCard, kpis, kvTable, notes, statusBadge, table } from '../results.js';
 import { setInput, store } from '../store.js';
 import { MANUAL_SECTIONS, buildManual } from '../ommanual.js';
@@ -612,14 +612,15 @@ export const ommanual = {
     const base = (store.project.inputs.setup.code || 'WTP') + '-OM-manual';
     const exportPDF = async () => {
       if (!canExport()) return;
-      const html = buildManual(st.opts);
       if (window.wtp?.exportPDF) {
-        toast('Generating PDF…', 'file');
-        const p = await window.wtp.exportPDF(html, base + '.pdf', store.project.inputs.setup.name + ' – O&M manual', {
-          title: 'Export O&M manual',
-          docName: 'Operation & Maintenance Manual (draft)',
+        await busy('Preparing the O&M manual…', async () => {
+          const html = buildManual(st.opts);
+          const p = await window.wtp.exportPDF(html, base + '.pdf', store.project.inputs.setup.name + ' – O&M manual', {
+            title: 'Export O&M manual',
+            docName: 'Operation & Maintenance Manual (draft)',
+          });
+          if (p) toast('Manual saved: ' + p.split(/[\\/]/).pop());
         });
-        if (p) toast('Manual saved: ' + p.split(/[\\/]/).pop());
       } else {
         const w = frame.contentWindow;
         w.focus();

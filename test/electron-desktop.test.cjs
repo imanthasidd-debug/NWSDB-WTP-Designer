@@ -175,6 +175,37 @@ const nav = (win, t) =>
     `restored after crash: "${st.name}", unsaved badge ${st.dirty}`,
   );
 
+  // ---- a project opened from Explorer while there are unsaved changes: the program asks first
+  const other = { ...JSON.parse(fs.readFileSync(savePath, 'utf8')) };
+  other.inputs.setup.name = 'Opened from Explorer';
+  await app.evaluate(({ BrowserWindow }, f) => BrowserWindow.getAllWindows()[0].webContents.send('open-file', f), {
+    path: path.join(scratch, 'explorer.wtpd'),
+    content: JSON.stringify(other),
+  });
+  await win.waitForTimeout(600);
+  const asked = await win.locator('.modal:has-text("Unsaved changes")').count();
+  await win.click('.modal button:has-text("Cancel")');
+  await win.waitForTimeout(300);
+  const kept = await win.evaluate(() => document.querySelector('.titlebar .pname')?.textContent || '');
+  ok(asked === 1 && /After save – unsaved edit/.test(kept), `open from Explorer asks to save first (kept "${kept}")`);
+
+  // ---- File → Recent projects lists the saved project
+  await win.click('.titlebar button:has-text("File")');
+  await win.waitForTimeout(400);
+  const recentItems = await win.locator('.menu .mi', { hasText: 'saved-project.wtpd' }).count();
+  ok(recentItems === 1, 'File menu: recent projects');
+  await win.keyboard.press('Escape');
+  await win.mouse.click(5, 300);
+  await win.waitForTimeout(200);
+
+  // ---- bulky data in its own folder, window state remembered
+  const ws = path.join(userData, 'window-state.json');
+  ok(fs.existsSync(path.join(userData, 'known-files.json')), 'known files list in the data folder');
+  ok(
+    fs.existsSync(ws) && JSON.parse(fs.readFileSync(ws, 'utf8')).projectDir === scratch,
+    'last project folder remembered',
+  );
+
   // restore a backup through the File menu
   await win.click('.titlebar button:has-text("File")');
   await win.waitForTimeout(200);
@@ -230,6 +261,34 @@ const nav = (win, t) =>
   await win.waitForTimeout(2600);
   const thread2 = await win.evaluate(() => document.querySelector('[data-thread]')?.dataset.thread);
   ok(thread2 === 'worker', `worker accepted with the same rate pack (${thread2})`);
+  // ---- the window crashes: the program offers to reload it, and the work comes back from crash recovery
+  await win.waitForTimeout(1800); // last edit autosaved
+  await app.evaluate(({ dialog, BrowserWindow }) => {
+    globalThis.__crashBox = '';
+    dialog.showMessageBox = async (_w, o) => {
+      globalThis.__crashBox = o.title;
+      return { response: 0 }; // Reload the window
+    };
+    BrowserWindow.getAllWindows()[0].webContents.forcefullyCrashRenderer();
+  });
+  await wait(4000);
+  const crashBox = await app.evaluate(() => globalThis.__crashBox);
+  // Playwright keeps the crashed page object: read the reloaded window through the main process
+  const back = await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].webContents.executeJavaScript(
+      "document.querySelector('.titlebar .pname')?.textContent || ''",
+    ),
+  );
+  ok(crashBox === 'Window stopped' && /Rate pack plant/.test(back), `crash: reload offered, work restored ("${back}")`);
+
+  // ---- the window never navigates away from the program, e.g. to a file dropped outside the drop area
+  const navUrl = await app.evaluate(async ({ BrowserWindow }) => {
+    const wc = BrowserWindow.getAllWindows()[0].webContents;
+    await wc.executeJavaScript("location.href = 'file:///etc/hostname'; 1");
+    await new Promise((r) => setTimeout(r, 800));
+    return wc.getURL();
+  });
+  ok(/index\.html$/.test(navUrl), `navigation away is blocked (${navUrl.split('/').pop()})`);
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach((w) => w.destroy()));
   await app.close().catch(() => {});
   console.log(`\n${pass} passed, ${fail} failed`);

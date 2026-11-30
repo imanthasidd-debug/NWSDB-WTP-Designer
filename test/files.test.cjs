@@ -114,6 +114,78 @@ const proj = (name) => JSON.stringify({ app: 'NWSDB WTP Designer', inputs: { set
   files.pruneBackups(root, { maxBytes: 1e9, keepDir: 'Kept', now });
   ok(fs.existsSync(keepOld), 'backups: the open project is never removed for age');
 
+  // ---- recent projects (original spelling of the path, newest first, missing files left out)
+  const r1 = path.join(dir, 'Recent One.wtpd');
+  const r2 = path.join(dir, 'Recent Two.wtpd');
+  fs.writeFileSync(r1, proj('1'));
+  fs.writeFileSync(r2, proj('2'));
+  const kr = files.knownFiles(path.join(dir, 'known-recent.json'));
+  kr.remember(r1);
+  await new Promise((r) => setTimeout(r, 5));
+  kr.remember(r2);
+  let rec = kr.recent(5);
+  ok(rec.length === 2 && rec[0].path === r2 && rec[0].name === 'Recent Two.wtpd', 'recent: newest first, real names');
+  fs.rmSync(r2);
+  rec = kr.recent(5);
+  ok(rec.length === 1 && rec[0].path === r1, 'recent: a deleted file is not listed');
+
+  // ---- moving the data of an older version (roaming → local app-data folder)
+  const oldRoot = path.join(dir, 'Roaming', 'NWSDB WTP Designer');
+  const newRoot = path.join(dir, 'Local', 'NWSDB WTP Designer');
+  fs.mkdirSync(path.join(oldRoot, 'Backups', 'P1'), { recursive: true });
+  fs.writeFileSync(path.join(oldRoot, 'Backups', 'P1', 'a.wtpd'), 'x');
+  fs.mkdirSync(path.join(oldRoot, 'Logs'), { recursive: true });
+  fs.writeFileSync(path.join(oldRoot, 'Logs', 'wtp.log'), 'old log');
+  fs.mkdirSync(path.join(oldRoot, 'Local Storage', 'leveldb'), { recursive: true });
+  fs.writeFileSync(path.join(oldRoot, 'Local Storage', 'leveldb', '000003.log'), 'settings');
+  fs.writeFileSync(path.join(oldRoot, 'known-files.json'), '{}');
+  fs.mkdirSync(path.join(newRoot, 'Logs'), { recursive: true });
+  fs.writeFileSync(path.join(newRoot, 'Logs', 'wtp.log'), 'new log');
+  const moved = files.migrateData(oldRoot, newRoot, ['Recovery', 'Backups', 'Logs', 'known-files.json'], {
+    copy: ['Local Storage'],
+  });
+  ok(moved.join() === 'Backups,known-files.json,Local Storage', `data moved once (${moved.join()})`);
+  ok(
+    fs.existsSync(path.join(newRoot, 'Backups', 'P1', 'a.wtpd')) && !fs.existsSync(path.join(oldRoot, 'Backups')),
+    'backups moved',
+  );
+  ok(
+    fs.readFileSync(path.join(newRoot, 'Logs', 'wtp.log'), 'utf8') === 'new log',
+    'data already at the new place kept',
+  );
+  ok(
+    fs.existsSync(path.join(oldRoot, 'Local Storage', 'leveldb', '000003.log')) &&
+      fs.existsSync(path.join(newRoot, 'Local Storage', 'leveldb', '000003.log')),
+    'settings copied, old copy kept for older versions',
+  );
+  ok(
+    files.migrateData(oldRoot, newRoot, ['Backups'], { copy: ['Local Storage'] }).length === 0,
+    'second run moves nothing',
+  );
+  ok(files.migrateData(oldRoot, oldRoot, ['Logs']).length === 0, 'same folder: nothing to do');
+
+  // ---- window position and last folders
+  const js = files.jsonStore(path.join(dir, 'window-state.json'));
+  js.set({ projectDir: dir });
+  js.set({ window: { x: 10, y: 20, width: 1200, height: 800, maximized: false } });
+  const js2 = files.jsonStore(path.join(dir, 'window-state.json'));
+  ok(js2.get().projectDir === dir && js2.get().window.width === 1200, 'window state and folders kept');
+  ok(files.jsonStore(path.join(dir, 'missing.json')).get() && true, 'missing settings file: empty settings');
+  const disp = [{ x: 0, y: 0, width: 1920, height: 1040 }];
+  ok(
+    files.visibleBounds({ x: 100, y: 50, width: 1400, height: 900 }, disp)?.width === 1400,
+    'window on the screen: restored',
+  );
+  ok(
+    files.visibleBounds({ x: 1920, y: 0, width: 1400, height: 900 }, disp) === null,
+    'window on a screen no longer attached: not used',
+  );
+  ok(files.visibleBounds({ x: 0, y: 0, width: 300, height: 200 }, disp) === null, 'too small: not used');
+  ok(
+    files.visibleBounds({ x: 'a' }, disp) === null && files.visibleBounds(null, disp) === null,
+    'bad values: not used',
+  );
+
   fs.rmSync(dir, { recursive: true, force: true });
   console.log(`desktop file handling: ${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);

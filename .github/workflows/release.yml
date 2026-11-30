@@ -1,31 +1,50 @@
-# Builds the Windows release ZIPs on Linux (no Windows runner needed): the full edition and the 30-day trial edition.
-#   tag v<version> pushed (e.g. v1.10.0) → all checks, both ZIPs, SHA256SUMS.txt and a *draft* GitHub release with
-#                                          the README notes of that version – review it, then publish it by hand
-#   run by hand (Actions → Release)      → the same ZIPs and checksums as a workflow artifact (kept 7 days)
-# The Electron runtime is the official electron/electron release, checked against its published SHA-256 sums.
-# Licence signing keys are never needed here: the trial edition only carries the public key.
+# Windows release: ZIPs built on Linux from the official Electron runtime, Setup.exe built and tested on real Windows.
+#   tag v<version> pushed (e.g. v1.11.0) → all checks, ZIPs + Setup.exe of the full and the 30-day trial edition,
+#                                          SHA256SUMS.txt and a *draft* GitHub release (review it, then publish it)
+#   packaging or main-process change pushed, or run by hand (Actions → Release) → the two Setup.exe files and their
+#                                          checksums as a workflow artifact (kept 3 days), no release
+# Tag builds pass the files on through the draft release, other builds through a short-lived artifact that is
+# deleted once used – artifact storage of private repositories is small.
+# The Windows job installs each Setup silently (into a folder with spaces and Sinhala / Tamil letters), runs the
+# program's own self-test (--self-test: calculation, worker, pages, report, PDF, Excel, drawings, saving on disk,
+# data moved from an older version), checks the file association and uninstalls it; it also tests the ZIP installer.
+# Code signing: set the repository secrets WTP_SIGN_PFX_BASE64 (the .pfx, base64) and WTP_SIGN_PFX_PASSWORD and the
+# program, the Setup and its uninstaller are signed with a timestamp; without them the files are unsigned.
 name: Release
 
 on:
   push:
     tags: ['v*']
+    branches: ['**']
+    paths: # (not used for tag pushes)
+      - 'installer/**'
+      - 'electron/**'
+      - 'scripts/package-win.sh'
+      - 'scripts/brand_exe.py'
+      - 'scripts/fuses.py'
+      - 'scripts/asar-pack.mjs'
+      - 'src/ui/selftest.js'
+      - '.github/workflows/release.yml'
   workflow_dispatch:
 
 permissions:
   contents: write # create the draft release
+  actions: write # delete the intermediate artifact once used
 
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  ELECTRON_VERSION: 44.7.0
 
 jobs:
-  windows-zips:
-    name: Windows ZIPs (full + trial)
+  zips:
+    name: ZIPs (Linux)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
-      ELECTRON_VERSION: 44.7.0
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -33,13 +52,15 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Tag, package.json and installer versions agree
-        if: startsWith(github.ref, 'refs/tags/')
+      - name: Version
+        id: v
         run: |
           v="$(node -p "require('./package.json').version")"
-          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "::error::package.json is $v but the tag is $GITHUB_REF_NAME"; exit 1; }
-          grep -q "^\$Version  = '$v'" installer/install.ps1 || { echo "::error::installer/install.ps1 is not $v"; exit 1; }
-          grep -q "^\*\*Version ${v%.*} " README.md || { echo "::error::README has no 'Version ${v%.*}' section"; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then
+            [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "::error::package.json is $v but the tag is $GITHUB_REF_NAME"; exit 1; }
+            grep -q "^\*\*Version ${v%.*} " README.md || { echo "::error::README has no 'Version ${v%.*}' section"; exit 1; }
+          fi
       - name: Lint, types, formatting, all calculation tests
         run: npm run check
       - uses: actions/setup-python@v6
@@ -57,24 +78,8 @@ jobs:
         run: bash scripts/package-win.sh
       - name: Trial edition (30 days)
         run: TRIAL_DAYS=30 bash scripts/package-win.sh
-      - name: Checksums
-        run: |
-          cd release
-          sha256sum NWSDB-WTP-Designer-*.zip > SHA256SUMS.txt
-          cat SHA256SUMS.txt
-          ls -la *.zip
-      - name: Workflow artifact (run by hand)
-        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: NWSDB-WTP-Designer-windows-${{ github.sha }}
-          path: |
-            release/NWSDB-WTP-Designer-*.zip
-            release/SHA256SUMS.txt
-          retention-days: 7
-          compression-level: 0
-      - name: Draft GitHub release (tag)
-        if: startsWith(github.ref, 'refs/tags/')
+      - name: Draft GitHub release with the ZIPs (tag)
+        if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -83,6 +88,222 @@ jobs:
           awk -v a="**Version $v " -v b="**Version ${v%.*} " \
             'index($0, "**Version ") == 1 { if (on) exit; if (index($0, a) == 1 || index($0, b) == 1) on = 1 } on' \
             README.md > "$RUNNER_TEMP/notes.md"
-          printf '\n---\nSHA-256 checksums are in SHA256SUMS.txt. Install: extract the ZIP, run Install.cmd.\n' >> "$RUNNER_TEMP/notes.md"
-          gh release create "$GITHUB_REF_NAME" release/NWSDB-WTP-Designer-*.zip release/SHA256SUMS.txt \
+          printf '\n---\nSetup.exe installs for the current user (no administrator rights); the ZIP has the same program with Install.cmd. SHA-256 checksums: SHA256SUMS.txt.\n' >> "$RUNNER_TEMP/notes.md"
+          gh release create "$GITHUB_REF_NAME" release/NWSDB-WTP-Designer-*.zip \
             --draft --title "NWSDB WTP Designer $v" --notes-file "$RUNNER_TEMP/notes.md"
+      - name: ZIPs for the Windows job (not a tag)
+        id: up
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: zips
+          path: release/NWSDB-WTP-Designer-*.zip
+          retention-days: 1
+          compression-level: 0
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      zips-artifact: ${{ steps.up.outputs.artifact-id }}
+
+  windows:
+    name: Setup.exe, install test (Windows)
+    needs: zips
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      V: ${{ needs.zips.outputs.version }}
+      APP: NWSDB WTP Designer
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v5
+      - name: Get the ZIPs (tag – from the draft release)
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download $env:GITHUB_REF_NAME --pattern '*.zip' --dir release --repo $env:GITHUB_REPOSITORY
+      - name: Get the ZIPs (not a tag – from the artifact)
+        if: github.ref_type != 'tag'
+        uses: actions/download-artifact@v4
+        with:
+          name: zips
+          path: release
+      - name: Delete the intermediate artifact
+        if: github.ref_type != 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X DELETE "repos/$env:GITHUB_REPOSITORY/actions/artifacts/${{ needs.zips.outputs.zips-artifact }}"
+      - name: Unpack the ZIPs
+        run: |
+          Get-ChildItem release\*.zip | ForEach-Object { 7z x $_.FullName -ostage -y | Out-Null }
+          Get-ChildItem stage | Format-Table Name
+      - name: Sign the program (only when a certificate is set up)
+        id: sign
+        env:
+          PFX: ${{ secrets.WTP_SIGN_PFX_BASE64 }}
+          PFX_PASSWORD: ${{ secrets.WTP_SIGN_PFX_PASSWORD }}
+        run: |
+          if (-not $env:PFX) { Write-Host 'No signing certificate: files stay unsigned.'; "enabled=false" >> $env:GITHUB_OUTPUT; exit 0 }
+          $pfx = Join-Path $env:RUNNER_TEMP 'sign.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX))
+          $signtool = (Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe' | Sort-Object FullName | Select-Object -Last 1).FullName
+          Get-ChildItem stage -Recurse -Filter "$env:APP.exe" | ForEach-Object {
+            & $signtool sign /fd sha256 /tr http://timestamp.digicert.com /td sha256 /f $pfx /p $env:PFX_PASSWORD $_.FullName
+            if ($LASTEXITCODE) { throw 'signing failed' }
+          }
+          "enabled=true" >> $env:GITHUB_OUTPUT
+          "signtool=$signtool" >> $env:GITHUB_OUTPUT
+          "pfx=$pfx" >> $env:GITHUB_OUTPUT
+      - name: Build Setup.exe (Inno Setup)
+        env:
+          PFX_PASSWORD: ${{ secrets.WTP_SIGN_PFX_PASSWORD }}
+        run: |
+          $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          $sign = @()
+          if ('${{ steps.sign.outputs.enabled }}' -eq 'true') {
+            $sign = @("/Ssigntool=`"${{ steps.sign.outputs.signtool }}`" sign /fd sha256 /tr http://timestamp.digicert.com /td sha256 /f `"${{ steps.sign.outputs.pfx }}`" /p $env:PFX_PASSWORD `$f", '/DSignTool=signtool')
+          }
+          & $iscc /Qp "/DAppVersion=$env:V" "/DSourceDir=$PWD\stage\NWSDB-WTP-Designer-$env:V-win-x64" "/DOutputDir=$PWD\release" @sign installer\wtp-designer.iss
+          if ($LASTEXITCODE) { throw 'ISCC failed (full edition)' }
+          & $iscc /Qp "/DAppVersion=$env:V" "/DSourceDir=$PWD\stage\NWSDB-WTP-Designer-$env:V-Trial-30days-win-x64" "/DOutputDir=$PWD\release" '/DEdition=trial, 30 days' "/DOutputName=NWSDB-WTP-Designer-$env:V-Trial-30days-Setup" @sign installer\wtp-designer.iss
+          if ($LASTEXITCODE) { throw 'ISCC failed (trial edition)' }
+          Get-ChildItem release\*.exe | Format-Table Name, Length
+      - name: Re-pack the ZIPs with the signed program
+        if: steps.sign.outputs.enabled == 'true'
+        run: |
+          Get-ChildItem stage -Directory | ForEach-Object {
+            Remove-Item "release\$($_.Name).zip"
+            7z a -tzip -mx=9 "release\$($_.Name).zip" ".\stage\$($_.Name)" | Out-Null
+          }
+      - name: 'Test: Setup (full) – install, self-test, association, uninstall'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Invoke-Wait([string]$file, [string[]]$argList, [int]$sec = 600) {
+            $p = Start-Process -FilePath $file -ArgumentList $argList -PassThru
+            $null = $p.Handle # keeps the exit code readable
+            if (-not $p.WaitForExit($sec * 1000)) { $p.Kill(); throw "$file did not finish within $sec s" }
+            return $p.ExitCode
+          }
+          function Wait-Gone([string]$path, [int]$sec = 90) {
+            # the Inno uninstaller hands over to a copy of itself and returns at once
+            for ($i = 0; $i -lt $sec -and (Test-Path $path); $i++) { Start-Sleep 1 }
+            return -not (Test-Path $path)
+          }
+          # data of an older version in the roaming folder: must be moved to the local folder at first start
+          $old = Join-Path $env:APPDATA "$env:APP\Backups\Old plant"
+          New-Item -ItemType Directory -Force $old | Out-Null
+          Set-Content (Join-Path $old '2025-01-01_000000.wtpd') '{"inputs":{}}'
+          $dir = Join-Path $env:RUNNER_TEMP "WTP test ජල தமிழ்\$env:APP"
+          $code = Invoke-Wait "release\NWSDB-WTP-Designer-$env:V-Setup.exe" @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=`"$dir`"", "/LOG=`"$env:RUNNER_TEMP\setup.log`"")
+          if ($code) { Get-Content "$env:RUNNER_TEMP\setup.log" -Tail 40; throw "Setup exit code $code" }
+          $exe = Join-Path $dir "$env:APP.exe"
+          if (-not (Test-Path $exe)) { throw 'program not installed' }
+          $assoc = (Get-ItemProperty 'HKCU:\Software\Classes\.wtpd').'(default)'
+          $cmd = (Get-ItemProperty 'HKCU:\Software\Classes\NWSDB.WTPDesigner.Project\shell\open\command').'(default)'
+          if ($assoc -ne 'NWSDB.WTPDesigner.Project' -or $cmd -notlike "*$env:APP.exe*") { throw "file association: $assoc / $cmd" }
+          $un = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{262E430D-CF1B-4E2A-8E67-5A2799DD5854}_is1'
+          if ($un.DisplayVersion -ne $env:V) { throw "Apps & features shows $($un.DisplayVersion)" }
+          Write-Host "Installed $($un.DisplayName) $($un.DisplayVersion) to $dir"
+          # the program's own checks on this Windows computer
+          $out = Join-Path $env:RUNNER_TEMP 'self-test-setup.json'
+          $code = Invoke-Wait $exe @("--self-test=`"$out`"") 300
+          $r = Get-Content $out -Raw -Encoding utf8 | ConvertFrom-Json
+          $r.checks | Format-Table name, ok, ms, detail -AutoSize -Wrap
+          Write-Host "os: $($r.os) · screen: $($r.screen) · data: $($r.dataFolder) · moved: $($r.moved -join ', ')"
+          if ($code -ne 0 -or -not $r.ok) { throw "self-test failed (exit $code) $($r.error)" }
+          if ($r.dataFolder -ne (Join-Path $env:LOCALAPPDATA $env:APP)) { throw "data folder $($r.dataFolder)" }
+          if (-not (Test-Path (Join-Path $env:LOCALAPPDATA "$env:APP\Backups\Old plant\2025-01-01_000000.wtpd"))) { throw 'old backups not moved to the local data folder' }
+          if (Test-Path (Join-Path $env:APPDATA "$env:APP\Backups")) { throw 'old backups still in the roaming folder' }
+          # silent uninstall: program, shortcut and association gone, user data kept
+          $code = Invoke-Wait (Join-Path $dir 'unins000.exe') @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
+          if ($code -or -not (Wait-Gone $exe)) { throw "uninstall: exit $code, program still there: $(Test-Path $exe)" }
+          $null = Wait-Gone 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{262E430D-CF1B-4E2A-8E67-5A2799DD5854}_is1'
+          if (Test-Path 'HKCU:\Software\Classes\NWSDB.WTPDesigner.Project') { throw 'association left after uninstall' }
+          if (-not (Test-Path (Join-Path $env:LOCALAPPDATA "$env:APP\Logs\wtp.log"))) { throw 'user data removed by a silent uninstall' }
+          Write-Host 'Setup (full): install, self-test and uninstall passed'
+      - name: 'Test: Setup (trial) – install, self-test, uninstall'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Invoke-Wait([string]$file, [string[]]$argList, [int]$sec = 600) {
+            $p = Start-Process -FilePath $file -ArgumentList $argList -PassThru
+            $null = $p.Handle # keeps the exit code readable
+            if (-not $p.WaitForExit($sec * 1000)) { $p.Kill(); throw "$file did not finish within $sec s" }
+            return $p.ExitCode
+          }
+          function Wait-Gone([string]$path, [int]$sec = 90) {
+            # the Inno uninstaller hands over to a copy of itself and returns at once
+            for ($i = 0; $i -lt $sec -and (Test-Path $path); $i++) { Start-Sleep 1 }
+            return -not (Test-Path $path)
+          }
+          $code = Invoke-Wait "release\NWSDB-WTP-Designer-$env:V-Trial-30days-Setup.exe" @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER')
+          if ($code) { throw "Setup exit code $code" }
+          $dir = Join-Path $env:LOCALAPPDATA "Programs\$env:APP"
+          $out = Join-Path $env:RUNNER_TEMP 'self-test-trial.json'
+          $code = Invoke-Wait (Join-Path $dir "$env:APP.exe") @("--self-test=`"$out`"") 300
+          $r = Get-Content $out -Raw -Encoding utf8 | ConvertFrom-Json
+          $r.checks | Format-Table name, ok, ms -AutoSize
+          if ($code -ne 0 -or -not $r.ok -or $r.edition -notlike 'trial*') { throw "trial self-test failed (exit $code, $($r.edition))" }
+          $code = Invoke-Wait (Join-Path $dir 'unins000.exe') @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
+          if ($code -or -not (Wait-Gone (Join-Path $dir "$env:APP.exe"))) { throw 'trial uninstall failed' }
+          if (-not (Wait-Gone 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{262E430D-CF1B-4E2A-8E67-5A2799DD5854}_is1')) { throw 'Setup entry left after uninstall' }
+          Write-Host 'Setup (trial): install, self-test and uninstall passed'
+      - name: 'Test: ZIP installer (Install.cmd / install.ps1) – install, self-test, uninstall'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Invoke-Wait([string]$file, [string[]]$argList, [int]$sec = 600) {
+            $p = Start-Process -FilePath $file -ArgumentList $argList -PassThru
+            $null = $p.Handle # keeps the exit code readable
+            if (-not $p.WaitForExit($sec * 1000)) { $p.Kill(); throw "$file did not finish within $sec s" }
+            return $p.ExitCode
+          }
+          function Wait-Gone([string]$path, [int]$sec = 90) {
+            # the Inno uninstaller hands over to a copy of itself and returns at once
+            for ($i = 0; $i -lt $sec -and (Test-Path $path); $i++) { Start-Sleep 1 }
+            return -not (Test-Path $path)
+          }
+          $zip = Join-Path $PWD "stage\NWSDB-WTP-Designer-$env:V-win-x64"
+          # Windows PowerShell 5.1, as on the users' PCs
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$zip\install.ps1" -Quiet -NoLaunch
+          if ($LASTEXITCODE) { throw "install.ps1 exit code $LASTEXITCODE" }
+          $dir = Join-Path $env:LOCALAPPDATA "Programs\$env:APP"
+          $key = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\NWSDBWTPDesigner'
+          if ($key.DisplayVersion -ne $env:V -or -not $key.EstimatedSize) { throw "Apps & features entry: $($key.DisplayVersion)" }
+          $out = Join-Path $env:RUNNER_TEMP 'self-test-zip.json'
+          $code = Invoke-Wait (Join-Path $dir "$env:APP.exe") @("--self-test=`"$out`"") 300
+          $r = Get-Content $out -Raw -Encoding utf8 | ConvertFrom-Json
+          if ($code -ne 0 -or -not $r.ok) { $r.checks | Format-Table name, ok, detail; throw "self-test failed (exit $code)" }
+          # installing again over an existing install (the upgrade path) works
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$zip\install.ps1" -Quiet -NoLaunch
+          if ($LASTEXITCODE) { throw 'second install (upgrade) failed' }
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$dir\uninstall.ps1" -Quiet
+          if (-not (Wait-Gone "$dir\$env:APP.exe" 30)) { throw 'program folder left after uninstall' }
+          if (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\NWSDBWTPDesigner') { throw 'Apps & features entry left' }
+          Write-Host 'ZIP installer: install, self-test, upgrade and uninstall passed'
+      - name: Checksums
+        run: |
+          Push-Location release
+          $names = if ($env:GITHUB_REF_TYPE -eq 'tag') { 'NWSDB-WTP-Designer-*' } else { 'NWSDB-WTP-Designer-*-Setup.exe' }
+          Get-ChildItem $names | Sort-Object Name |
+            ForEach-Object { "$((Get-FileHash $_.Name -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } |
+            Set-Content SHA256SUMS.txt -Encoding ascii
+          Get-Content SHA256SUMS.txt
+          Pop-Location
+      - name: Add Setup.exe and checksums to the draft release (tag)
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $files = @(Get-ChildItem release\*-Setup.exe | ForEach-Object FullName) + (Resolve-Path release\SHA256SUMS.txt).Path
+          if ('${{ steps.sign.outputs.enabled }}' -eq 'true') { $files += Get-ChildItem release\*.zip | ForEach-Object FullName }
+          gh release upload $env:GITHUB_REF_NAME @files --clobber --repo $env:GITHUB_REPOSITORY
+      - name: Setup.exe as a workflow artifact (not a tag)
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: NWSDB-WTP-Designer-${{ env.V }}-Setup-${{ github.sha }}
+          path: |
+            release/NWSDB-WTP-Designer-*-Setup.exe
+            release/SHA256SUMS.txt
+          retention-days: 3
+          compression-level: 0

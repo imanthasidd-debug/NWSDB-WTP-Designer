@@ -7,7 +7,7 @@ import { drawingNumber, sheetDXF, sheetMeta, sheetSVG, sheetsHTML } from './draw
 import { groupTitle, groupViews } from './draw/views.js';
 import { mount3D } from './draw/view3d.js';
 import { saveSettings, store } from './store.js';
-import { h, icon, toast } from './dom.js';
+import { busy, h, icon, toast } from './dom.js';
 import { canExport } from './edition.js';
 
 export function kpis(list) {
@@ -223,6 +223,15 @@ export function calcSheet(steps, { showRefs = true } = {}) {
 }
 
 // ---------------- file export helpers
+/** CSV text that Excel opens correctly: UTF-8 with a byte-order mark (m³, °C, Sinhala / Tamil), quoted cells, CRLF */
+export function csvText(rows) {
+  const cell = (v) => {
+    const t = v === null || v === undefined ? '' : String(v);
+    return /[",\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+  };
+  return '\ufeff' + rows.map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n';
+}
+
 export async function saveFile(name, content, mime = 'text/plain', { project = false } = {}) {
   if (!project && !canExport()) return null;
   if (window.wtp?.saveFile) {
@@ -252,7 +261,6 @@ const slug = (s) =>
 export async function exportSheetsPDF(html, name, title) {
   if (!canExport()) return null;
   if (window.wtp?.exportPDF) {
-    toast('Generating A3 PDF…', 'file');
     const p = await window.wtp.exportPDF(html, name, title, {
       pageSize: 'A3',
       landscape: true,
@@ -314,13 +322,15 @@ export function drawingCard(views, { height = 380, title, key } = {}) {
   const exportPDF = () =>
     exportSheetsPDF(sheetsHTML([sheetSVG(cur.dw, meta()).svg], cur.dw.title), base(cur.dw) + '.pdf', cur.dw.title);
   const exportAll = () =>
-    exportSheetsPDF(
-      sheetsHTML(
-        list.map((v, i) => sheetSVG(v.dw, sheetMeta(store.project, { sheet: i + 1, sheets: list.length })).svg),
+    busy('Preparing the A3 sheets…', () =>
+      exportSheetsPDF(
+        sheetsHTML(
+          list.map((v, i) => sheetSVG(v.dw, sheetMeta(store.project, { sheet: i + 1, sheets: list.length })).svg),
+          title || cur.dw.title,
+        ),
+        num(list[0].dw).replace(/-\d+$/, '') + '-' + slug(title || 'drawings') + '-all-views.pdf',
         title || cur.dw.title,
       ),
-      num(list[0].dw).replace(/-\d+$/, '') + '-' + slug(title || 'drawings') + '-all-views.pdf',
-      title || cur.dw.title,
     );
   const seg = h('div', { class: 'seg dw-seg' });
   const tabs = h('div', { class: 'view-tabs' });
@@ -465,11 +475,11 @@ export function chartCard(title, spec, { sub, tableData } = {}) {
       title: 'Export CSV',
       onclick: () => {
         const keys = [spec.x.key, ...spec.series.map((s) => s.key)];
-        const lines = [
-          [spec.x.label || spec.x.key, ...spec.series.map((s) => s.label)].join(','),
-          ...spec.data.map((d) => keys.map((k) => d[k]).join(',')),
+        const rows = [
+          [spec.x.label || spec.x.key, ...spec.series.map((s) => s.label)],
+          ...spec.data.map((d) => keys.map((k) => d[k])),
         ];
-        saveFile(slug(title) + '.csv', lines.join('\n'), 'text/csv');
+        saveFile(slug(title) + '.csv', csvText(rows), 'text/csv');
       },
     },
     icon('sheet'),

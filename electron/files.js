@@ -146,7 +146,7 @@ function knownFiles(store, { max = 200, platform = process.platform } = {}) {
       load();
       try {
         const st = fs.statSync(p);
-        list[key(p)] = { mtime: st.mtimeMs, size: st.size, t: Date.now() };
+        list[key(p)] = { path: path.resolve(p), mtime: st.mtimeMs, size: st.size, t: Date.now() };
         persist();
       } catch {
         /* file not readable – nothing to record */
@@ -154,6 +154,15 @@ function knownFiles(store, { max = 200, platform = process.platform } = {}) {
     },
     /** may the window overwrite this path without the Save dialog? */
     allowed: (p) => typeof p === 'string' && path.isAbsolute(p) && PROJECT_EXT.test(p) && !!load()[key(p)],
+    /** the n project files opened or saved most recently that still exist (newest first) */
+    recent(n = 8) {
+      return Object.values(load())
+        .filter((e) => e && typeof e.path === 'string' && PROJECT_EXT.test(e.path))
+        .sort((a, b) => (b.t || 0) - (a.t || 0))
+        .filter((e) => fs.existsSync(e.path))
+        .slice(0, n)
+        .map((e) => ({ path: e.path, name: path.basename(e.path), folder: path.dirname(e.path), when: e.t }));
+    },
     /** has the file been changed by another program since it was last opened or saved here? */
     changed(p) {
       const k = load()[key(p)];
@@ -210,6 +219,73 @@ function pruneBackups(root, { maxBytes = 500 * 2 ** 20, maxAgeDays = 365, keepDi
   return removed;
 }
 
+/**
+ * Move the data of an older version from one folder to another, once (v1.11: from the roaming to the local app-data
+ * folder). Entries already at the new place are left alone; names in `copy` are copied and kept at the old place
+ * (an older version still finds them). Returns the names moved or copied.
+ */
+function migrateData(from, to, names, { copy = [] } = {}) {
+  const done = [];
+  if (!from || !to || path.resolve(from) === path.resolve(to)) return done;
+  for (const n of [...names, ...copy]) {
+    const a = path.join(from, n);
+    const b = path.join(to, n);
+    if (!fs.existsSync(a) || fs.existsSync(b)) continue;
+    fs.mkdirSync(path.dirname(b), { recursive: true });
+    if (copy.includes(n)) fs.cpSync(a, b, { recursive: true });
+    else
+      try {
+        fs.renameSync(a, b);
+      } catch (err) {
+        if (err.code !== 'EXDEV' && !RETRY.has(err.code)) throw err;
+        fs.cpSync(a, b, { recursive: true }); // another drive, or a file briefly in use: copy, then remove
+        fs.rmSync(a, { recursive: true, force: true });
+      }
+    done.push(n);
+  }
+  return done;
+}
+
+/** small JSON settings file of the main process (window position, last folders) – never throws */
+function jsonStore(file) {
+  let v = null;
+  const get = () => {
+    if (v) return v;
+    try {
+      v = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (!v || typeof v !== 'object' || Array.isArray(v)) v = {};
+    } catch {
+      v = {};
+    }
+    return v;
+  };
+  return {
+    get,
+    set(patch) {
+      Object.assign(get(), patch);
+      try {
+        writeAtomic(file, JSON.stringify(v));
+      } catch {
+        /* a convenience only */
+      }
+    },
+  };
+}
+
+/**
+ * Window bounds worth restoring: at least 600 × 400 and mostly on one of the displays now attached (a laptop
+ * undocked from its second screen must not open off-screen). displays = [{ x, y, width, height }] (work areas).
+ */
+function visibleBounds(b, displays) {
+  if (!b || ![b.x, b.y, b.width, b.height].every(Number.isFinite) || b.width < 600 || b.height < 400) return null;
+  const area = (d) =>
+    Math.max(0, Math.min(b.x + b.width, d.x + d.width) - Math.max(b.x, d.x)) *
+    Math.max(0, Math.min(b.y + b.height, d.y + d.height) - Math.max(b.y, d.y));
+  return displays.some((d) => area(d) >= 0.5 * b.width * b.height)
+    ? { x: Math.round(b.x), y: Math.round(b.y), width: Math.round(b.width), height: Math.round(b.height) }
+    : null;
+}
+
 module.exports = {
   PROJECT_EXT,
   writeAtomic,
@@ -218,4 +294,7 @@ module.exports = {
   saveProjectFile,
   knownFiles,
   pruneBackups,
+  migrateData,
+  jsonStore,
+  visibleBounds,
 };

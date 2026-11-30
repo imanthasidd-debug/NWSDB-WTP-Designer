@@ -22,6 +22,15 @@ export function logError(where, err, level = 'error') {
   }
 }
 
+/** number of errors recorded in this session (self-test) */
+export const errorCount = () => recent.filter((x) => x.level === 'error').length;
+/** the last errors recorded (self-test report) */
+export const lastErrors = (n = 5) =>
+  recent
+    .filter((x) => x.level === 'error')
+    .slice(-n)
+    .map((x) => `${x.where}: ${x.msg.split('\n')[0]}`);
+
 /** engine module errors from computeAll() (key → stack) */
 export function logEngineErrors(errors) {
   for (const [k, v] of Object.entries(errors || {})) logError(`engine: ${k}`, v);

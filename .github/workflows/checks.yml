@@ -93,3 +93,7 @@ jobs:
         run: npm install --no-save playwright@1.65.1
       - name: Worker, autosave, crash recovery, backups, log, diagnostics
         run: xvfb-run -a node test/electron-desktop.test.cjs "$RUNNER_TEMP/desktop"
+      - name: Self-test of the program (--self-test)
+        run: |
+          xvfb-run -a node_modules/.bin/electron --no-sandbox . --self-test="$RUNNER_TEMP/self-test.json"
+          node -e "const r = require(process.argv[1]); for (const c of r.checks) console.log((c.ok ? '✓ ' : '✗ ') + c.name + ' – ' + c.detail); process.exit(r.ok ? 0 : 1)" "$RUNNER_TEMP/self-test.json"

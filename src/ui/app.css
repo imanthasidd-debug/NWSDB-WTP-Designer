@@ -716,3 +716,12 @@ body.restricted #app { grid-template-rows: var(--titlebar) auto 1fr var(--status
 .ftable input, .ftable select { color: var(--text); }
 .page-b { scroll-behavior: smooth; }
 @media (prefers-reduced-motion: reduce) { .page-b { scroll-behavior: auto; } .btn:active { transform: none; } }
+
+/* long jobs (exports) and file drops */
+.busy-bg, .drop-bg { position: fixed; inset: 0; z-index: 1400; display: flex; align-items: center; justify-content: center; background: rgba(8, 18, 32, .3); }
+.busy { display: flex; align-items: center; gap: 12px; padding: 16px 22px; border-radius: 10px; background: var(--surface); color: var(--text); box-shadow: 0 10px 40px rgba(0, 0, 0, .25); font-size: 14px; }
+.busy .spin { width: 20px; height: 20px; border-radius: 50%; border: 3px solid var(--border); border-top-color: var(--primary); animation: busySpin .8s linear infinite; }
+@keyframes busySpin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .busy .spin { animation-duration: 3s; } }
+.drop-bg { pointer-events: none; }
+.drop { display: flex; align-items: center; gap: 10px; padding: 28px 40px; border: 3px dashed var(--primary); border-radius: 14px; background: var(--surface); color: var(--text); font-size: 16px; font-weight: 600; }

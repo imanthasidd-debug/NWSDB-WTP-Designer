@@ -46,6 +46,9 @@ data), `test/contract.test.mjs` (a design step reads only earlier steps, changes
 files, backup limits), `test/ratepack.test.mjs` (rate-pack signatures with a throwaway key, what a pack may change,
 same results on screen thread and worker), `test/plants.test.mjs` (built-plant validation, see `test/plants/README.md`;
 only a template so far).
+Renderer conventions for desktop use: long jobs go through `busy(label, fn)` (`dom.js`); CSV through `csvText(rows)`
+(`results.js`, UTF-8 BOM for Excel); opening a project from outside (Explorer, drop, recent) asks `confirmDiscard()`
+first; paths of dropped files are read in the preload (`webUtils.getPathForFile`) and checked in main.
 Optional checks (need Playwright + Chromium, run `npm run build` first):
 ```
 # optional: WTP_TEST_OUT=<dir> (output folder), CHROMIUM_PATH=/opt/pw-browsers/chromium (when the Python Playwright
@@ -63,8 +66,18 @@ Packaging (Windows ZIP with installer scripts, built on Linux without wine):
 ELECTRON_ZIP=<electron-v44.7.0-win32-x64.zip> bash scripts/package-win.sh                 # full edition
 ELECTRON_ZIP=… TRIAL_DAYS=30 bash scripts/package-win.sh                                  # trial edition
 ```
-Each edition takes ~2 min; run them as separate commands. Release ZIPs (~160 MB) belong in GitHub Releases, not git:
-pushing a tag `v<version>` runs `.github/workflows/release.yml` (checks, both ZIPs, SHA256SUMS.txt, draft release).
+Each edition takes ~2 min; run them as separate commands. Both editions are packed into `resources/app.asar` with
+Electron fuses `000001011` (no RunAsNode / NODE_OPTIONS / --inspect, app only from asar). Release files (~160 MB
+each) belong in GitHub Releases, not git: pushing a tag `v<version>` runs `.github/workflows/release.yml` – ZIPs on
+Linux, `Setup.exe` from `installer/wtp-designer.iss` (Inno Setup 6) on windows-latest, then on Windows: silent install
+(path with spaces + Sinhala/Tamil), `--self-test`, association and uninstall checks for both Setups and the ZIP
+installer (PowerShell 5.1), checksums, draft release. A push touching packaging / `electron/` runs the same without a
+release. Keep the Inno `AppId` {262E430D-CF1B-4E2A-8E67-5A2799DD5854} forever. Installer scripts must stay ASCII
+(Windows PowerShell 5.1 reads .ps1 files without a BOM as ANSI). Optional signing: secrets `WTP_SIGN_PFX_BASE64` /
+`WTP_SIGN_PFX_PASSWORD`.
+Self-test of a build: `"NWSDB WTP Designer.exe" --self-test=<out.json>` (Linux: `xvfb-run -a electron --no-sandbox .
+--self-test=<out.json>`): hidden window, `src/ui/selftest.js` (samples, worker, every page, report, PDF, Excel,
+drawings, safe save on a Unicode path), exit 0 / 1; never writes crash recovery, backups or recent files.
 
 ## Architecture
 - `src/core/` – pure data & maths: `water.js` (properties, carbonate chemistry), `criteria.js` (criteria library,
@@ -87,9 +100,14 @@ pushing a tag `v<version>` runs `.github/workflows/release.yml` (checks, both ZI
   screen thread, as does everything when a worker cannot start (browser from disk).
 - `src/ui/diag.js` – error log (`logError`, once per distinct error) and `diagnosticsText()`; `src/ui/version.js` –
   `VERSION` / `APP` from the build.
-- `electron/` – `main.js` (window, file dialogs, PDF via `printToPDF`, IPC; app-data folders `Recovery/`
-  autosave.json, `Backups/<project>/` (20 per project, folder ≤ 500 MB, projects unused for a year removed),
-  `Logs/wtp.log`, `Rates/` rate packs, `known-files.json`), `files.js` (no Electron: safe save `saveProjectFile` →
+- `electron/` – `main.js` (window, file dialogs, PDF via `printToPDF` (`renderPDF`), IPC through `handle()` / `on()`,
+  which answer only the program's own page; the window never navigates (`will-navigate` blocked); crash / hang
+  dialogs with reload; window bounds and last folders in `window-state.json`; `--self-test`). Data: the trial
+  licence stays in Electron's userData (roaming); everything else in `LOCAL_ROOT` =
+  `%LOCALAPPDATA%\NWSDB WTP Designer` on Windows (userData elsewhere): `Recovery/` autosave.json, `Backups/<project>/`
+  (20 per project, folder ≤ 500 MB, projects unused for a year removed), `Logs/wtp.log`, `Rates/` rate packs,
+  `known-files.json` (also File → Recent projects), `Session/` (Chromium session data incl. the settings in Local
+  Storage); moved (Local Storage: copied) from the roaming folder once by `files.migrateData`. `files.js` (no Electron: safe save `saveProjectFile` →
   `.saving` + fsync + `.bak` + rename, `coalescedWriter` for autosave, `knownFiles` = the only paths the window may
   save to without the Save dialog + external-change check, `pruneBackups`), `ratepack.js` (verify / sign / load
   `.wtprates`), `keys.js` (owner's public Ed25519 key), `preload.js` (`window.wtp` bridge), `licence.js` (trial edition
@@ -127,7 +145,8 @@ pushing a tag `v<version>` runs `.github/workflows/release.yml` (checks, both ZI
   Table 1 format of Annex 13 (SSCL = Sub Total 3 / 97.5 × 2.5, VAT 18 % of Sub Total 4).
 - Projects (`.wtpd` JSON) are migrated in `store.js` `normalise()`; keep old files opening.
 - After changing engine behaviour, add checks to `test/engine.test.mjs` and keep all sample projects at 0 failing checks.
-- Bump `package.json` and `installer/install.ps1` versions together; add a README "Version x.y" section. The UI reads
+- Bump `package.json` (the installers take its version: `package-win.sh` writes it into install.ps1, the workflow
+  passes it to Inno Setup); add a README "Version x.y" section. The UI reads
   the version from `src/ui/version.js` (`VERSION`, `APP`), injected from `package.json` by `build/build.mjs` – never
   hard-code "v1.x" in the UI, reports or drawings.
 
@@ -136,10 +155,10 @@ pushing a tag `v<version>` runs `.github/workflows/release.yml` (checks, both ZI
 Rate Book 2025 summary). Use them to cite clauses; confirm against the printed manuals when in doubt.
 
 ## Open items (owner's backlog)
-Test on real Windows PCs; validate against 2–3 built NWSDB plants (harness ready in `test/plants/`, needs as-built
+Test on real Windows PCs (CI now installs and self-tests on windows-latest; still try office PCs, AV, roaming
+profiles); validate against 2–3 built NWSDB plants (harness ready in `test/plants/`, needs as-built
 figures); decide whether auto route selection should avoid direct filtration when its own filter checks fail (rural
-sample above 2,500 m³/d: D3 §5.9.11 allows it at 18 NTU but runs are 5.5 h at monsoon peak); code signing; user guide; rate-update import
-without rebuilding; Excel sheets for the O&M tools; pipe & valve schedules and filter pipe gallery; more NWSDB sample drawings to confirm the CAD
+sample above 2,500 m³/d: D3 §5.9.11 allows it at 18 NTU but runs are 5.5 h at monsoon peak); code signing (pipeline ready – needs a certificate); user guide; MSI for Group Policy / Intune if IT asks; Excel sheets for the O&M tools; pipe & valve schedules and filter pipe gallery; more NWSDB sample drawings to confirm the CAD
 set-up (taken from one RSC sample; associative DIMENSION entities if wanted); in-plant booster pumps (D3 p 6-43); surge analysis; licence
 register / expiring keys; Sinhala / Tamil UI. To confirm: Annex 13 "Sub Total 2" wording, escalation base 2026,
 CEB tariff (June 2025 still used).

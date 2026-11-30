@@ -1,6 +1,6 @@
 // Secure bridge between the renderer and the main process
 'use strict';
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const toTransferable = async (data) => {
   if (typeof data === 'string') return data;
@@ -33,6 +33,10 @@ contextBridge.exposeInMainWorld('wtp', {
   activateLicence: (key) => ipcRenderer.invoke('licence-activate', key),
   initialFile: () => ipcRenderer.invoke('initial-file'),
   openProject: () => ipcRenderer.invoke('open-project'),
+  recentProjects: () => ipcRenderer.invoke('recent-projects'),
+  openRecent: (p) => ipcRenderer.invoke('open-recent', p),
+  // a file dropped on the window: its path is read here (the page never sees paths) and checked by the main process
+  openDropped: (file) => ipcRenderer.invoke('open-dropped', webUtils.getPathForFile(file)),
   saveProject: (content, filePath, defaultName) => ipcRenderer.invoke('save-project', content, filePath, defaultName),
   saveFile: async (defaultName, data) => ipcRenderer.invoke('save-file', defaultName, await toTransferable(data)),
   exportPDF: (html, defaultName, headerText, opts) =>
@@ -53,4 +57,15 @@ contextBridge.exposeInMainWorld('wtp', {
   log: (level, where, msg) => ipcRenderer.send('log', level, where, msg),
   readLog: (n) => ipcRenderer.invoke('log-read', n),
   diagnostics: () => ipcRenderer.invoke('diagnostics'),
+  // --self-test=<file> (see electron/main.js)
+  selfTest: (() => {
+    try {
+      return !!ipcRenderer.sendSync('self-test-mode');
+    } catch {
+      return false;
+    }
+  })(),
+  selfTestPdf: (html) => ipcRenderer.invoke('self-test-pdf', html),
+  selfTestFiles: (content) => ipcRenderer.invoke('self-test-files', content),
+  selfTestDone: (res) => ipcRenderer.send('self-test-result', res),
 });

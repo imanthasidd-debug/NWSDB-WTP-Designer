@@ -256,6 +256,28 @@ function startWorker() {
     logError('calculation worker', e, 'warn');
   }
 }
+/** self-test: calculate a project in the worker (started if needed) → its results; throws if there is no worker */
+let testSeq = 0;
+export async function workerCalc(project, timeout = 20000) {
+  startWorker();
+  const t0 = Date.now();
+  while (workerState === 'starting' && Date.now() - t0 < timeout) await new Promise((r) => setTimeout(r, 100));
+  if (workerState !== 'ready' || !worker) throw new Error(`calculation worker ${workerState}`);
+  const id = -++testSeq; // own ids: never mistaken for a reply to an edit
+  const w = worker;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      jobs.delete(id);
+      reject(new Error('calculation worker: no reply'));
+    }, timeout);
+    jobs.set(id, (m) => {
+      clearTimeout(timer);
+      if (m.error || !m.results) reject(new Error(m.error || 'no results'));
+      else resolve(m.results);
+    });
+    w.postMessage({ id, project });
+  });
+}
 /** calculate in the worker when it is ready, else on the screen thread; then call done() with store.results set */
 function recomputeAsync(done) {
   if (workerState !== 'ready') {

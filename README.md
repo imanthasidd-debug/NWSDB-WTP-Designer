@@ -7,6 +7,35 @@ storage & pumping → residuals → hydraulic profile → site layout → power 
 
 *For the National Water Supply & Drainage Board, Sri Lanka.*
 
+**Version 1.11 – Windows Setup, safer everyday use, self-test**
+* **Setup.exe** (Inno Setup) next to the ZIP: installs for the current user without administrator rights (same folder
+  as the ZIP installer), Start-menu and optional desktop shortcut, `.wtpd` files open in the program, a normal
+  *Apps & features* entry. A new version replaces the old one and keeps all settings, backups and projects. IT can
+  install silently for all users: `Setup.exe /ALLUSERS /VERYSILENT /SUPPRESSMSGBOXES /NORESTART`. Uninstall asks
+  whether to remove the program's backups, crash recovery, logs and settings; project files are never removed.
+* **ZIP installer**: closes a running copy the normal way (it asks to save your work) instead of stopping it, copies
+  the new version next to the old one before swapping, so a failed copy never leaves a broken install, and has
+  `-Quiet -NoLaunch` options for IT. Uninstall asks before removing data.
+* **Fixes**: double-clicking another project in Explorer while you have unsaved changes now asks to save first (it
+  replaced the open project); dropping any other file on the window no longer takes the program away from its page.
+* **Drag and drop** a `.wtpd` file onto the window to open it. *File → Recent projects* lists the last 8.
+* The program remembers its **window size and position** (also on two screens) and the **last folders** used for
+  projects and exports.
+* Long exports (report PDF, Excel, drawings, A3 pack, O&M manual) show a **"Preparing…" box** and cannot be started
+  twice. If an export file is **open in Excel or a PDF viewer**, a message says so instead of failing silently.
+* **CSV files** open correctly in Excel (UTF-8 with m³, °C and Sinhala / Tamil text, quoted cells).
+* If the program window **stops or hangs**, a message offers to reload it; your work comes back from crash recovery.
+* **Data folder**: backups, crash recovery, logs, rate packs and caches are kept in the *local* app-data folder
+  (`%LOCALAPPDATA%\NWSDB WTP Designer`), so roaming profiles on domain PCs stay small; existing data is moved there
+  at the first start (settings are copied). The licence of the trial edition stays where it was.
+* **Self-test** for IT: `"NWSDB WTP Designer.exe" --self-test=C:\Temp\wtp-test.json` checks this PC (calculation,
+  background worker, every page, report, PDF printing, Excel, drawings, saving on its disk in a folder with Sinhala /
+  Tamil letters) without touching the user's work, writes the result and exits 0 when everything passed.
+* For developers: both editions are packed into one `app.asar` with Electron fuses (no RunAsNode / NODE_OPTIONS /
+  inspector); the Release workflow builds Setup.exe on Windows and tests Setup, the trial Setup and the ZIP installer
+  there (install, self-test, upgrade, uninstall) on every packaging change; optional code signing from repository
+  secrets; the program only answers its own page over IPC.
+
 **Version 1.10 – safer saving, results that can be checked later, signed rate updates**
 * **Safer saving**: a project is written to a temporary file and flushed to disk before it replaces the old one, so a
   power cut during a save cannot leave a half-written file; the previous version is kept next to it as
@@ -287,13 +316,19 @@ is listed in **Library → NWSDB Design Manual D2** and in a dedicated report ch
 
 ## Install on Windows 10 / 11
 
+**Setup (recommended):** run `NWSDB-WTP-Designer-<version>-Setup.exe` (or the `-Trial-30days-Setup.exe`). It installs
+for the current user – no administrator rights – with Start-menu and desktop shortcuts and the `.wtpd` file
+association. Uninstall from *Settings → Apps*. For IT: `/ALLUSERS` installs for every user (needs administrator
+rights), `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART` installs without questions, `unins000.exe /VERYSILENT` removes it.
+
+**ZIP (no Setup):**
 1. Extract `NWSDB-WTP-Designer-<version>-win-x64.zip` (right-click → *Extract all*).
-2. Double-click **Install.cmd**. The app is installed for the current user (no administrator rights), with Start-menu and
-   desktop shortcuts and the `.wtpd` project-file association. Uninstall from *Settings → Apps*.
+2. Double-click **Install.cmd** (same result as Setup; `Install.cmd -Quiet -NoLaunch` for scripts).
 3. Or run it without installing: open the `NWSDB WTP Designer` folder and double-click `NWSDB WTP Designer.exe`.
 
-The executable is not code-signed, so Windows SmartScreen may show *“Windows protected your PC”* the first time —
-choose **More info → Run anyway**, or ask ICT to sign/whitelist it (see *Building a signed installer* below).
+The program is not yet code-signed, so Windows SmartScreen may show *“Windows protected your PC”* the first time —
+choose **More info → Run anyway**, or ask ICT to whitelist it. Once a certificate is available, the release workflow
+signs the program and Setup (see *Developer notes*). To check a PC: `"NWSDB WTP Designer.exe" --self-test=<file.json>`.
 
 ## Using the application
 
@@ -337,8 +372,9 @@ with jar tests and pilot data. The tool supports, and does not replace, the judg
 src/core      water chemistry & properties, criteria library, SLS 614, Sri Lanka data, NWSDB D2 (d2.js) and D3 (d3.js) tables, calc logger
 src/engine    one pure module per design step + index.js (dependency-ordered computeAll)
 src/ui        shell, schema-driven forms, d3 charts, drawing engine (SVG + DXF), report & Excel writers, pages
-electron      main process (file dialogs, PDF export, single instance, file association), secure preload bridge,
-              files.js (safe save, background autosave, known files, backup limits), ratepack.js (signed rate packs),
+electron      main process (file dialogs, PDF export, single instance, file association, window state, crash dialogs,
+              --self-test), secure preload bridge, files.js (safe save, background autosave, known / recent files,
+              backup limits, data move, window position), ratepack.js (signed rate packs),
               keys.js (public signing key), licence.js (trial edition only: trial records, machine ID, licence keys)
 test          engine, old project files, scaling, engine contract, desktop files, rate packs, built plants (npm test);
               UI, exports, DXF and Electron tests (see CLAUDE.md)
@@ -346,13 +382,18 @@ test          engine, old project files, scaling, engine contract, desktop files
 
 * Run from source: `npm install` then `npm start` (Node 20+). Guidance for AI-assisted development: `CLAUDE.md`.
 * Tests: `npm test` – 369 engine checks (hand calculations, D2 / D3 tables and design examples, CT tables, carbonate chemistry, rates, every unit combination), 42 old project files with their recorded results, every sample at 500–200,000 m³/d, the engine contract, desktop file handling and rate packs.
-* **Release:** push a tag `v<version>` (package.json, `installer/install.ps1` and a README *Version* section must
-  agree): the *Release* workflow runs all checks, builds the full and 30-day trial ZIPs with `SHA256SUMS.txt` and makes
-  a draft GitHub release to review and publish. *Actions → Release → Run workflow* builds the ZIPs without a release.
+* **Release:** push a tag `v<version>` (package.json and a README *Version* section must agree; the installers take
+  the version from package.json): the *Release* workflow runs all checks, builds the full and 30-day trial ZIPs on
+  Linux, builds `Setup.exe` for both on Windows (`installer/wtp-designer.iss`, Inno Setup 6), installs, self-tests and
+  uninstalls them there, and makes a draft GitHub release with `SHA256SUMS.txt` to review and publish. A push that
+  changes packaging or the main process, or *Actions → Release → Run workflow*, does the same without a release
+  (the Setup files are a 3-day artifact). **Code signing:** add the repository secrets `WTP_SIGN_PFX_BASE64`
+  (certificate .pfx, base64) and `WTP_SIGN_PFX_PASSWORD`; the program, Setup and uninstaller are then signed with a
+  timestamp. Never commit a certificate.
 * **Issuing new rates (rate pack):** copy `scripts/ratepack/example-pack.json`, enter the new values (only the items in
   `RATE_PATHS` / `RATE_SCALES` of `src/core/ratebook.js` can be set), then sign it with the owner's key:
   `WTP_LICENCE_PRIVATE_KEY=<key file> node scripts/ratepack/sign-rates.mjs <pack.json>`. Send the `.wtprates` file to
   users; they install it in *Settings → Rates*. Tables that a pack cannot change (e.g. pipe tables) still need a new
   program version (`scripts/ratebook/`).
-* **Building a signed installer:** `npm run dist` produces an NSIS installer and a portable EXE in `release/` with the
-  application icon and `.wtpd` association embedded. Sign them with the NWSDB code-signing certificate if available.
+* **Building on a PC:** `npm run dist` (electron-builder) can also make an NSIS installer and a portable EXE on Windows;
+  the supported release path is the Release workflow above.

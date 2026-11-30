@@ -3,7 +3,7 @@ import { worstStatus } from '../core/calc.js';
 import { fmt } from '../core/util.js';
 import { newProject } from '../engine/index.js';
 import { bannerImg, emblemImg } from './brand.js';
-import { clear, h, icon, modal, popupMenu, toast } from './dom.js';
+import { busy, clear, h, icon, modal, popupMenu, toast } from './dom.js';
 import { renderForm } from './form.js';
 import { GROUPS, PAGES } from './pages/registry.js';
 import { calcSheet, checksTable, notes, saveFile } from './results.js';
@@ -32,6 +32,7 @@ import { connectionStrip, mountImpactDock, updateImpactDock } from './chain.js';
 import { compareIssued } from '../engine/chain.js';
 import { RATES } from '../core/ratebook.js';
 import { VERSION } from './version.js';
+import { runSelfTest } from './selftest.js';
 
 const isElectron = !!window.wtp;
 let els = {};
@@ -206,20 +207,41 @@ export async function saveProject(saveAs = false) {
   markSaved(name);
   return name;
 }
-async function exportExcel() {
-  const data = await buildWorkbook();
-  await saveFile(
-    (store.project.inputs.setup.code || 'WTP') + '-design.xlsx',
-    new Blob([data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
-    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  );
+function exportExcel() {
+  return busy('Preparing the Excel workbook…', async () => {
+    const data = await buildWorkbook();
+    await saveFile(
+      (store.project.inputs.setup.code || 'WTP') + '-design.xlsx',
+      new Blob([data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+  });
 }
-function fileMenu(anchor) {
+async function openRecent(p) {
+  if (!(await confirmDiscard())) return;
+  const res = await window.wtp.openRecent(p);
+  if (res) loadText(res.content, res.path);
+  else modal('Could not open file', `${String(p).split(/[\\/]/).pop()} is no longer there.`);
+}
+async function fileMenu(anchor) {
+  let recent = [];
+  try {
+    recent = (isElectron && (await window.wtp.recentProjects?.())) || [];
+  } catch {
+    recent = [];
+  }
   popupMenu(anchor, [
     { label: 'New project', icon: 'newfile', kbd: 'Ctrl+N', action: () => newProj() },
     { label: 'Open…', icon: 'open', kbd: 'Ctrl+O', action: openProj },
     { label: 'Save', icon: 'save', kbd: 'Ctrl+S', action: () => saveProject() },
     { label: 'Save as…', icon: 'save', kbd: 'Ctrl+Shift+S', action: () => saveProject(true) },
+    ...(recent.length
+      ? [
+          '-',
+          { header: 'Recent projects' },
+          ...recent.map((f) => ({ label: f.name, title: f.path, icon: 'open', action: () => openRecent(f.path) })),
+        ]
+      : []),
     '-',
     { header: 'Sample projects' },
     ...SAMPLES.map((s) => ({ label: s.title, icon: 'sparkles', action: () => newProj(s) })),
@@ -794,6 +816,62 @@ function onKey(e) {
   }
 }
 
+/** drag a .wtpd file onto the window to open it (the window never navigates to a dropped file) */
+function installDrop() {
+  let overlay = null;
+  let depth = 0;
+  const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+  const show = (on) => {
+    if (on && !overlay) {
+      overlay = h(
+        'div',
+        { class: 'drop-bg' },
+        h('div', { class: 'drop' }, icon('open'), 'Drop a project file (.wtpd) to open it'),
+      );
+      document.body.append(overlay);
+    } else if (!on && overlay) {
+      overlay.remove();
+      overlay = null;
+    }
+  };
+  window.addEventListener('dragenter', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    depth++;
+    show(true);
+  });
+  window.addEventListener('dragover', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+  });
+  window.addEventListener('dragleave', (e) => {
+    if (!hasFiles(e)) return;
+    if (--depth <= 0) {
+      depth = 0;
+      show(false);
+    }
+  });
+  window.addEventListener('drop', async (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    depth = 0;
+    show(false);
+    const f = [...(e.dataTransfer?.files || [])][0];
+    if (!f) return;
+    if (!/\.(wtpd|json)$/i.test(f.name)) {
+      toast('Only WTP Designer project files (.wtpd) can be opened here', 'info');
+      return;
+    }
+    if (!(await confirmDiscard())) return;
+    if (isElectron && window.wtp.openDropped) {
+      const res = await window.wtp.openDropped(f);
+      if (res) loadText(res.content, res.path);
+      else modal('Could not open file', `${f.name} could not be read.`);
+    } else loadText(await f.text(), f.name);
+  });
+}
+
 // ------------------------------------------------------------------ boot
 export async function boot(root) {
   installErrorLog();
@@ -808,9 +886,12 @@ export async function boot(root) {
     }),
   );
   document.body.append(splash);
-  // initial project: file passed by OS > autosave > sample
+  // initial project: file passed by OS > autosave > sample (self-test: the first sample, nothing restored)
   let started = false;
-  if (isElectron) {
+  if (window.wtp?.selfTest) {
+    setProject(SAMPLES[0].build(), null);
+    started = true;
+  } else if (isElectron) {
     const initial = await window.wtp.initialFile?.();
     if (initial) {
       try {
@@ -857,7 +938,11 @@ export async function boot(root) {
   renderStatus();
   renderMain();
   document.addEventListener('keydown', onKey);
-  window.wtp?.onOpenFile?.((f) => loadText(f.content, f.path));
+  // a project double-clicked in Explorer while the program is open: ask to save the open project first
+  window.wtp?.onOpenFile?.(async (f) => {
+    if (await confirmDiscard()) loadText(f.content, f.path);
+  });
+  installDrop();
   window.wtp?.onTrialExpired?.((t) => {
     Object.assign(edition, t || {}, { expired: true });
     enterRestricted();
@@ -884,4 +969,5 @@ export async function boot(root) {
     splash.style.opacity = '0';
     setTimeout(() => splash.remove(), 450);
   }, 900);
+  if (window.wtp?.selfTest) setTimeout(runSelfTest, 1500);
 }

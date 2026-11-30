@@ -91,6 +91,26 @@ export function modal(title, body, buttons = [{ label: 'OK', primary: true }]) {
     document.body.append(bg);
   });
 }
+/**
+ * Run a long job (report, Excel, drawings) with a "working" overlay. The overlay is painted before the job starts –
+ * the job may hold the screen thread for a few seconds – and it also stops a second click starting the job again.
+ */
+export async function busy(label, fn) {
+  if (document.querySelector('.busy-bg')) return null; // one long job at a time
+  const ov = h(
+    'div',
+    { class: 'busy-bg', role: 'status', 'aria-live': 'polite' },
+    h('div', { class: 'busy' }, h('span', { class: 'spin' }), h('span', null, label)),
+  );
+  document.body.append(ov);
+  await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 40)));
+  try {
+    return await fn();
+  } finally {
+    ov.remove();
+  }
+}
+
 export function popupMenu(anchor, items) {
   document.querySelectorAll('.menu').forEach((m) => m.remove());
   const r = anchor.getBoundingClientRect();
@@ -109,6 +129,7 @@ export function popupMenu(anchor, items) {
         'div',
         {
           class: 'mi',
+          title: it.title || null,
           onclick: () => {
             m.remove();
             it.action();
