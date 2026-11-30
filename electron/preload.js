@@ -18,6 +18,17 @@ contextBridge.exposeInMainWorld('wtp', {
       return null;
     }
   })(),
+  // rate pack checked by the main process at start ({ pack, file, rejected }), read before the program loads
+  ratePack: (() => {
+    try {
+      return ipcRenderer.sendSync('rate-pack');
+    } catch {
+      return null;
+    }
+  })(),
+  installRates: () => ipcRenderer.invoke('rates-install'),
+  removeRates: () => ipcRenderer.invoke('rates-remove'),
+  restart: () => ipcRenderer.send('restart'),
   onTrialExpired: (cb) => ipcRenderer.on('trial-expired', (_e, t) => cb(t)),
   activateLicence: (key) => ipcRenderer.invoke('licence-activate', key),
   initialFile: () => ipcRenderer.invoke('initial-file'),

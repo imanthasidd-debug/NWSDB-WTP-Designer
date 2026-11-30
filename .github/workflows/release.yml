@@ -1,0 +1,88 @@
+# Builds the Windows release ZIPs on Linux (no Windows runner needed): the full edition and the 30-day trial edition.
+#   tag v<version> pushed (e.g. v1.10.0) → all checks, both ZIPs, SHA256SUMS.txt and a *draft* GitHub release with
+#                                          the README notes of that version – review it, then publish it by hand
+#   run by hand (Actions → Release)      → the same ZIPs and checksums as a workflow artifact (kept 7 days)
+# The Electron runtime is the official electron/electron release, checked against its published SHA-256 sums.
+# Licence signing keys are never needed here: the trial edition only carries the public key.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write # create the draft release
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows-zips:
+    name: Windows ZIPs (full + trial)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      ELECTRON_VERSION: 44.7.0
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Tag, package.json and installer versions agree
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          v="$(node -p "require('./package.json').version")"
+          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "::error::package.json is $v but the tag is $GITHUB_REF_NAME"; exit 1; }
+          grep -q "^\$Version  = '$v'" installer/install.ps1 || { echo "::error::installer/install.ps1 is not $v"; exit 1; }
+          grep -q "^\*\*Version ${v%.*} " README.md || { echo "::error::README has no 'Version ${v%.*}' section"; exit 1; }
+      - name: Lint, types, formatting, all calculation tests
+        run: npm run check
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Electron for Windows (official release, checksum checked)
+        run: |
+          base="https://github.com/electron/electron/releases/download/v$ELECTRON_VERSION"
+          zip="electron-v$ELECTRON_VERSION-win32-x64.zip"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$zip" "$base/$zip"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/SHASUMS256.txt" "$base/SHASUMS256.txt"
+          (cd "$RUNNER_TEMP" && grep -F " *$zip" SHASUMS256.txt | sha256sum -c -)
+          echo "ELECTRON_ZIP=$RUNNER_TEMP/$zip" >> "$GITHUB_ENV"
+      - name: Full edition
+        run: bash scripts/package-win.sh
+      - name: Trial edition (30 days)
+        run: TRIAL_DAYS=30 bash scripts/package-win.sh
+      - name: Checksums
+        run: |
+          cd release
+          sha256sum NWSDB-WTP-Designer-*.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          ls -la *.zip
+      - name: Workflow artifact (run by hand)
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: NWSDB-WTP-Designer-windows-${{ github.sha }}
+          path: |
+            release/NWSDB-WTP-Designer-*.zip
+            release/SHA256SUMS.txt
+          retention-days: 7
+          compression-level: 0
+      - name: Draft GitHub release (tag)
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          # release notes: the README section of this version
+          awk -v a="**Version $v " -v b="**Version ${v%.*} " \
+            'index($0, "**Version ") == 1 { if (on) exit; if (index($0, a) == 1 || index($0, b) == 1) on = 1 } on' \
+            README.md > "$RUNNER_TEMP/notes.md"
+          printf '\n---\nSHA-256 checksums are in SHA256SUMS.txt. Install: extract the ZIP, run Install.cmd.\n' >> "$RUNNER_TEMP/notes.md"
+          gh release create "$GITHUB_REF_NAME" release/NWSDB-WTP-Designer-*.zip release/SHA256SUMS.txt \
+            --draft --title "NWSDB WTP Designer $v" --notes-file "$RUNNER_TEMP/notes.md"

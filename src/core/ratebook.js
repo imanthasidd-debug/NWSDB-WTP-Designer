@@ -135,6 +135,15 @@ export const RB = {
   fxRef: RB26.fx.ref,
 };
 export const rbRef = (s) => `${RB.short} ${s}`;
+/** the rates in use: recorded in saved projects and shown in the report */
+export const RATES = {
+  id: `${RB.short} (built-in)`,
+  source: 'built-in', // or 'pack' (applyRatePack)
+  title: RB.title,
+  issued: '2026-10-14',
+  changes: 0,
+  problems: /** @type {string[]} */ ([]),
+};
 
 /** piecewise-linear interpolation on [[x, y], …] (sorted), linear extrapolation from the end segments */
 export function lerp(pts, x) {
@@ -628,3 +637,115 @@ export const LCFC = {
   Preliminaries: [1.0, 0.8],
   'Power supply': [1.0, 1.0],
 };
+
+// ------------------------------------------------------------------ rate packs
+// Newer NWSDB rates can be issued as a signed rate pack (.wtprates, made with scripts/ratepack/sign-rates.mjs). The
+// desktop program checks the signature at start (electron/ratepack.js) and hands the pack to this module before any
+// engine module reads a rate: on the screen thread through the preload bridge (window.wtp.ratePack), in the
+// calculation worker through the worker's name (src/ui/store.js). A pack can only change the values listed here.
+/** values a pack may set: RB settings, rates (.v) and their references (.ref) of existing items */
+export const RATE_PATHS =
+  /^(RB\.(usd|eur|markup|vat|sscl|escLC|escFC|baseYear|prelimLarge|prelimSmall|prelimThreshold|contingencyMax|rwss|title|short|circular)|(CHEM|CIVIL|BUILDINGS)\.\w+\.(v|ref)|(DIESEL|LAB_WTP)\.(v|ref)|TARIFFS\.[\w-]+\.(day|peak|off|fixed|demand))$/;
+/** sections a pack may scale by a factor (as the 2026 circular did for the carried-forward tables) */
+export const RATE_SCALES = {
+  unitCostGraphs: 'Graphs A-UC (Section A unit costs)',
+  meSupplyGraphs: 'M&E supply graphs (A-M, A-A)',
+  installGraphs: 'M&E installation graphs',
+  valves: 'Valves and DI items (B-V&M, B-DI)',
+  chambers: 'Chambers',
+  meters: 'Flow meters',
+  motors: 'Motors and starters',
+  filterMedia: 'Filter media',
+  lab: 'Laboratory equipment (B-LAB)',
+};
+const TARGETS = () => ({ RB, CHEM, CIVIL, BUILDINGS, DIESEL, LAB_WTP, TARIFFS });
+/**
+ * Check a rate pack without applying it → list of problems (empty when every entry can be applied).
+ * @param {any} pack
+ */
+export function checkRatePack(pack) {
+  const out = [];
+  if (!pack || typeof pack !== 'object') return ['not a rate pack'];
+  if (typeof pack.id !== 'string' || !pack.id.trim() || pack.id.length > 120) out.push('id missing');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(pack.issued || ''))) out.push('issued date missing (YYYY-MM-DD)');
+  const T = TARGETS();
+  for (const [p, v] of Object.entries(pack.set || {})) {
+    if (!RATE_PATHS.test(p)) {
+      out.push(`${p}: cannot be set by a rate pack`);
+      continue;
+    }
+    const keys = p.split('.');
+    let o = /** @type {any} */ (T);
+    for (const k of keys.slice(0, -1)) o = o?.[k];
+    const last = keys.at(-1) || '';
+    if (!o || !(last in o)) out.push(`${p}: no such item`);
+    else if (typeof o[last] === 'string') {
+      if (typeof v !== 'string' || v.length > 400) out.push(`${p}: text expected`);
+    } else if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || (last === 'v' && v === 0))
+      out.push(`${p}: positive number expected`);
+  }
+  for (const [k, f] of Object.entries(pack.scale || {})) {
+    if (!(k in RATE_SCALES)) out.push(`scale.${k}: unknown section`);
+    else if (typeof f !== 'number' || !(f >= 0.5 && f <= 3)) out.push(`scale.${k}: factor 0.5–3 expected`);
+  }
+  return out;
+}
+/**
+ * Apply a checked rate pack (once, before any calculation). Entries that fail checkRatePack are skipped and listed
+ * in RATES.problems.
+ * @param {any} pack
+ */
+export function applyRatePack(pack) {
+  if (!pack || RATES.source === 'pack') return RATES;
+  const problems = checkRatePack(pack);
+  if (problems.some((p) => /^(id|issued|not a)/.test(p))) {
+    RATES.problems = problems;
+    return RATES;
+  }
+  const T = TARGETS();
+  let n = 0;
+  for (const [p, v] of Object.entries(pack.set || {})) {
+    if (problems.some((x) => x.startsWith(p + ':'))) continue;
+    const keys = p.split('.');
+    let o = /** @type {any} */ (T);
+    for (const k of keys.slice(0, -1)) o = o[k];
+    o[keys.at(-1) || ''] = v;
+    n++;
+  }
+  const sc = pack.scale || {};
+  const f = (k) => (k in RATE_SCALES && typeof sc[k] === 'number' && sc[k] >= 0.5 && sc[k] <= 3 ? sc[k] : 1);
+  for (const [id, g] of Object.entries(RB_DATA.graphs)) {
+    const kind = /^UC\//.test(id)
+      ? 'unitCostGraphs'
+      : /^Installation/i.test(g.title || '')
+        ? 'installGraphs'
+        : 'meSupplyGraphs';
+    const k = f(kind);
+    if (k !== 1) for (const s of g.series) s.pts = s.pts.map(([x, y]) => [x, Math.round(y * k * 10) / 10]);
+  }
+  if (f('valves') !== 1) for (const v of RB_DATA.valves) if (v.rate > 0) v.rate = Math.round(v.rate * f('valves'));
+  for (const k of ['chambers', 'meters', 'motors', 'filterMedia', 'lab'])
+    if (f(k) !== 1) scaleNums(/** @type {any} */ (RB_DATA)[k], f(k));
+  n += Object.keys(sc).filter((k) => f(k) !== 1).length;
+  Object.assign(RATES, {
+    id: String(pack.id),
+    source: 'pack',
+    title: String(pack.title || pack.id),
+    issued: String(pack.issued),
+    changes: n,
+    problems,
+  });
+  return RATES;
+}
+/** the verified pack handed to this thread (screen: preload bridge; worker: its name, see src/ui/store.js) */
+export function packForThisThread(g = /** @type {any} */ (globalThis)) {
+  try {
+    if (g.wtp?.ratePack?.pack) return g.wtp.ratePack.pack;
+    const m = /^wtp-engine (\{.*\})$/s.exec(typeof g.WorkerGlobalScope !== 'undefined' ? g.name || '' : '');
+    return m ? JSON.parse(m[1]).ratePack || null : null;
+  } catch {
+    return null;
+  }
+}
+// applied while this module loads, so that every engine module (and its DEFAULTS) sees the pack's values
+applyRatePack(packForThisThread());

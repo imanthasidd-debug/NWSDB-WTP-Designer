@@ -1,5 +1,6 @@
 // Design report generator (HTML → PDF via Electron printToPDF, or browser print)
 import { APP } from './version.js';
+import { RATES } from '../core/ratebook.js';
 import { esc, fmt, fmtMoney } from '../core/util.js';
 import { evaluate, rangeText } from '../core/criteria.js';
 import { chartToSVG } from './charts.js';
@@ -405,6 +406,7 @@ export function buildReport(opts = {}) {
       <li>Treatment-unit criteria, CT tables (Table 6-4/6-5, 25 °C values used above 25 °C), baffling factors, filter, clarifier, residuals and layout rules follow NWSDB Design Manual D3 (2020) as cited clause by clause; water properties follow D3 Annex I.</li>
       <li>Treated-water quality predictions are screening estimates for design and must be confirmed by pilot/jar testing and commissioning data.</li>
       <li>Demand, peaking, unaccounted-for water, intake, pumping, pipeline, service-reservoir and cost-estimate rules follow NWSDB Design Manual D2 (1989) as cited clause by clause; river-basin runoff is from D2 Table 4.1 and dry-weather flow / flood estimates are screening values unless gauged data are entered.</li>
+      ${RATES.source === 'pack' ? `<li>Rates in use: <b>${esc(RATES.title)}</b> (signed rate pack ${esc(RATES.id)}, issued ${esc(RATES.issued)}; ${RATES.changes} change(s) to the rates below).</li>` : ''}
       <li>Capital costs, chemical prices and electricity tariffs are taken from NWSDB Rates 2026 (circular CQS/22/2026/98: replaced tables, other sections of the 2025 book × 1.08 / 1.092 / 1.144; VAT excluded unless stated): the total cost estimate follows the Table 1 format of Annex 13 (preliminaries, Table 4 engineering, contingencies 10 %, SSCL = Sub Total 3 / 97.5 × 2.5, VAT 18 % of Sub Total 4), with the contractor's markup of ${r.cost.inputs.markup} % added where the book excludes it and pipe laying adjusted by the B-COM/02 location factor (${fmt(r.cost.factor, 2)}). Items the Rate Book does not cover are indicative allowances (${fmt(r.cost.indicativePct, 0)} % of the BOQ) and should be replaced with quotations. The CEB tariff category of the plant must be confirmed with CEB.</li></ul>
       <h3>Design criteria used</h3><table class="res"><thead><tr><th>Criterion</th><th>Range</th><th>Unit</th><th>Source</th></tr></thead><tbody>${crit.map(([key, c]) => `<tr><td>${esc(c.label)}</td><td>${esc(c.range)}</td><td>${esc(c.unit || '')}</td><td class="small">${esc(c.src || '')}</td></tr>`).join('')}</tbody></table></section>`);
   }

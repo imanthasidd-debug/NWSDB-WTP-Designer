@@ -1,6 +1,7 @@
 // Error log and diagnostics. Renderer errors, page render errors and engine module errors are written to the log
 // file (Electron: <app data>/Logs/wtp.log through the main process) – once per session for each distinct error – and
 // the last entries are kept in memory for "Copy diagnostics" (Settings → About).
+import { RATES } from '../core/ratebook.js';
 import { APP } from './version.js';
 
 const recent = [];
@@ -55,6 +56,7 @@ export async function diagnosticsText(store, edition) {
     `Edition: ${d.edition || (edition?.trial ? 'trial' : 'full')}${edition?.licensed ? ' (licensed)' : ''}${edition?.expired ? ' – restricted mode' : ''}`,
     d.electron ? `Electron ${d.electron} · Chrome ${d.chrome} · Node ${d.node}` : `Browser: ${navigator.userAgent}`,
     d.os ? `Computer: ${d.os} · ${d.cpu} (${d.cores} cores) · ${d.memGB} GB RAM · locale ${d.locale}` : null,
+    `Rates: ${RATES.id}${RATES.problems.length ? ` (${RATES.problems.length} entries not used)` : ''}`,
     d.dataFolder ? `Data folder: ${d.dataFolder}` : null,
     `Screen: ${window.screen?.width}×${window.screen?.height} · zoom ${Math.round((window.devicePixelRatio || 1) * 100)} %`,
     '',

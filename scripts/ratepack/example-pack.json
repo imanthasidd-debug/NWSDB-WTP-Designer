@@ -1,0 +1,27 @@
+{
+  "id": "EXAMPLE-RATES-2027-01",
+  "title": "EXAMPLE ONLY – copy this file, enter the rates of the new NWSDB circular, then sign it",
+  "issued": "2027-01-01",
+  "minApp": "1.10.0",
+  "note": "Values below are the built-in NWSDB Rates 2026 values (no change). Only the items listed in src/core/ratebook.js RATE_PATHS can be set; RATE_SCALES sections can be scaled by a factor.",
+  "set": {
+    "RB.short": "NWSDB Rates 2026",
+    "RB.title": "NWSDB Rates 2026 – Rate Book 2025 Rev. 01-2026 (circular CQS/22/2026/98, 14.10.2026), Quantity Surveying Section, P&D Division",
+    "RB.circular": "CQS/22/2026/98 of 14.10.2026",
+    "RB.usd": 332.49,
+    "RB.eur": 386.73,
+    "CHEM.alum.v": 134.86,
+    "CHEM.alum.ref": "A-CH/01 aluminium sulphate (Rates 2026)",
+    "CHEM.lime.v": 113.7,
+    "DIESEL.v": 392,
+    "TARIFFS.I-3.day": 14,
+    "TARIFFS.I-3.peak": 27,
+    "TARIFFS.I-3.off": 11,
+    "CIVIL.concrete.v": 30618,
+    "BUILDINGS.office.v": 141674
+  },
+  "scale": {
+    "unitCostGraphs": 1,
+    "valves": 1
+  }
+}

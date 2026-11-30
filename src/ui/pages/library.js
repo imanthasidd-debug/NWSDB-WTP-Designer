@@ -10,6 +10,7 @@ import { canExport, edition, fmtDate, licenceDialog } from '../edition.js';
 import { CREDIT, bannerImg } from '../brand.js';
 import { APP, VERSION } from '../version.js';
 import { diagnosticsText } from '../diag.js';
+import { RATES, checkRatePack } from '../../core/ratebook.js';
 import { REPORT_SECTIONS, buildReport } from '../report.js';
 import { locate } from '../locate.js';
 import { card, chartCard, checksTable, exportSheetsPDF, kpis, saveFile, statusBadge, table } from '../results.js';
@@ -1966,6 +1967,7 @@ export const settings = {
           h('div', { class: 'inp' }, designer),
         ),
       ),
+      ratesCard(),
       card(
         'About',
         h(
@@ -2013,3 +2015,92 @@ export const settings = {
     ];
   },
 };
+
+/** Settings → Rates: the rates in use and signed rate packs (desktop program) */
+function ratesCard() {
+  const w = window.wtp;
+  const info = w?.ratePack || null;
+  const restartAsk = async (msg) => {
+    const a = await modal('Rate pack', h('p', null, msg), [
+      { label: 'Restart now', value: 'restart', primary: true },
+      { label: 'Later', value: 'later' },
+    ]);
+    if (a === 'restart') w.restart();
+  };
+  const install = async () => {
+    const r = await w.installRates();
+    if (!r) return;
+    if (!r.ok) {
+      modal('Rate pack not installed', h('p', null, r.error || 'The file could not be used.'));
+      return;
+    }
+    const probs = checkRatePack(r.pack);
+    await restartAsk(
+      `${r.pack.title || r.pack.id} (issued ${fmtDate(r.pack.issued)}) is installed. It is used from the next start of the program${probs.length ? `; ${probs.length} entries cannot be used by this version and will be skipped` : ''}. Open projects are recalculated with the new rates – save your work first.`,
+    );
+  };
+  const remove = async () => {
+    const a = await modal(
+      'Use the built-in rates',
+      h(
+        'p',
+        null,
+        `Remove the installed rate packs and use ${RATES.source === 'pack' ? 'the rates built into this version' : 'the built-in rates'} from the next start?`,
+      ),
+      [
+        { label: 'Remove', value: 'yes', primary: true },
+        { label: 'Cancel', value: 'no' },
+      ],
+    );
+    if (a !== 'yes') return;
+    if (await w.removeRates())
+      await restartAsk('The rate packs are removed. The built-in rates are used from the next start.');
+  };
+  const rejected = info?.rejected || [];
+  return card(
+    'Rates',
+    h(
+      'div',
+      null,
+      h(
+        'div',
+        { class: 'small' },
+        h('b', null, RATES.id),
+        RATES.source === 'pack'
+          ? ` – signed rate pack issued ${fmtDate(RATES.issued)}, ${RATES.changes} change${RATES.changes === 1 ? '' : 's'} to the built-in rates${info?.file ? ` (${info.file})` : ''}.`
+          : ' – the rates built into this version.',
+        ' Saved projects record the rates they were priced with.',
+      ),
+      RATES.problems.length
+        ? h('div', { class: 'small warn-txt', style: { marginTop: '6px' } }, `Not used: ${RATES.problems.join('; ')}`)
+        : null,
+      rejected.length
+        ? h(
+            'div',
+            { class: 'small warn-txt', style: { marginTop: '6px' } },
+            rejected.map((x) => h('div', null, `${x.file} not used – ${x.error}`)),
+          )
+        : null,
+      w?.installRates
+        ? h(
+            'div',
+            { class: 'flex', style: { marginTop: '10px', flexWrap: 'wrap' } },
+            h('button', { class: 'btn sm', onclick: install }, icon('open'), 'Install rate pack…'),
+            RATES.source === 'pack' || rejected.length
+              ? h('button', { class: 'btn sm ghost', onclick: remove }, 'Use built-in rates')
+              : null,
+            h(
+              'button',
+              { class: 'btn sm ghost', onclick: () => w.openDataFolder('Rates') },
+              icon('open'),
+              'Open rates folder',
+            ),
+          )
+        : h(
+            'div',
+            { class: 'small muted', style: { marginTop: '6px' } },
+            'Rate packs can be installed in the desktop program.',
+          ),
+    ),
+  );
+}

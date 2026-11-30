@@ -16,6 +16,7 @@ import {
   navigate,
   normalise,
   on,
+  projectFileText,
   redo,
   resetModule,
   saveSettings,
@@ -28,6 +29,9 @@ import { buildWorkbook } from './xlsx.js';
 import { defaultHint, fieldFor, locate } from './locate.js';
 import { edition, licenceDialog, restrictedBanner } from './edition.js';
 import { connectionStrip, mountImpactDock, updateImpactDock } from './chain.js';
+import { compareIssued } from '../engine/chain.js';
+import { RATES } from '../core/ratebook.js';
+import { VERSION } from './version.js';
 
 const isElectron = !!window.wtp;
 let els = {};
@@ -86,24 +90,109 @@ function loadText(text, path) {
     const p = JSON.parse(text);
     if (!p.inputs) throw new Error('Not a WTP Designer project file');
     setProject(normalise(p), path);
-    if (store.project.migratedRB2025 || store.project.migratedRB2026) {
-      delete store.project.migratedRB2025;
-      delete store.project.migratedRB2026;
-      setTimeout(
-        () =>
-          toast('Unit rates and chemical prices were updated to NWSDB Rates 2026 (circular CQS/22/2026/98)', 'info'),
-        600,
-      );
-    }
+    afterOpen();
     navigate('dashboard');
-    toast('Opened ' + String(path).split(/[\\/]/).pop());
+    toast(
+      'Opened ' +
+        String(path || 'backup')
+          .split(/[\\/]/)
+          .pop(),
+    );
   } catch (e) {
     logError('open file', e, 'warn');
     modal('Could not open file', String(e.message));
   }
 }
+/** after a file is opened: rates reset by a migration, a file from a newer version, results that changed since save */
+function afterOpen() {
+  const pr = store.project;
+  const newer = pr.newerFile;
+  const rates = pr.migratedRates;
+  delete pr.newerFile;
+  delete pr.migratedRates;
+  if (rates)
+    setTimeout(
+      () => toast('Unit rates and chemical prices were updated to NWSDB Rates 2026 (circular CQS/22/2026/98)', 'info'),
+      600,
+    );
+  const diff = compareIssued(pr.issued, store.results, { rates: RATES.id });
+  if (!newer && !diff) return;
+  const saved = pr.savedWith ? `v${pr.savedWith}` : 'an earlier version';
+  const val = (v, dp) => (v === null ? '–' : fmt(v, dp));
+  const body = h(
+    'div',
+    null,
+    newer &&
+      h(
+        'p',
+        null,
+        h(
+          'b',
+          null,
+          `This file was saved by a newer version of the program (${newer.savedWith ? 'v' + newer.savedWith : 'format ' + newer.schema}). `,
+        ),
+        `This is ${VERSION === 'dev' ? 'a development copy' : 'v' + VERSION}. Settings it does not know are kept in the file but not used, so results may differ. Update the program before you issue this design.`,
+      ),
+    diff &&
+      h(
+        'div',
+        null,
+        h(
+          'p',
+          null,
+          `The results are not the same as when the file was saved (${saved}${pr.issued?.at ? ', ' + String(pr.issued.at).slice(0, 10) : ''}). The inputs are unchanged: the design methods or the rates have been updated since. Check the changes before you issue the design again.`,
+        ),
+        diff.rates && h('p', null, `Rates: ${diff.rates[0]} → ${diff.rates[1]}`),
+        diff.checks &&
+          h(
+            'p',
+            null,
+            `Design checks: ${diff.checks.from.fail ?? 0} fail / ${diff.checks.from.warn ?? 0} to review → ${diff.checks.to.fail} fail / ${diff.checks.to.warn} to review`,
+          ),
+        diff.items.length > 0 &&
+          h(
+            'table',
+            { class: 'res' },
+            h(
+              'thead',
+              null,
+              h(
+                'tr',
+                null,
+                h('th', null, 'Result'),
+                h('th', { class: 'num' }, 'When saved'),
+                h('th', { class: 'num' }, 'Now'),
+                h('th', { class: 'num' }, 'Change'),
+              ),
+            ),
+            h(
+              'tbody',
+              null,
+              diff.items
+                .slice(0, 14)
+                .map((d) =>
+                  h(
+                    'tr',
+                    null,
+                    h('td', null, `${d.label}${d.unit ? ' (' + d.unit + ')' : ''}`),
+                    h('td', { class: 'num' }, val(d.from, d.dp)),
+                    h('td', { class: 'num' }, val(d.to, d.dp)),
+                    h('td', { class: 'num' }, d.pct === null ? '' : `${d.pct > 0 ? '+' : ''}${fmt(d.pct, 1)} %`),
+                  ),
+                ),
+            ),
+          ),
+        diff.items.length > 14 && h('p', { class: 'muted' }, `… and ${diff.items.length - 14} more.`),
+        h('p', { class: 'muted' }, 'Saving the file records the new results.'),
+      ),
+  );
+  setTimeout(
+    () => modal(newer ? 'File from a newer version' : 'Results have changed since this file was saved', body),
+    700,
+  );
+}
 export async function saveProject(saveAs = false) {
-  const content = JSON.stringify({ ...store.project, saved: new Date().toISOString() }, null, 1);
+  const content = projectFileText();
   const name = (store.project.inputs.setup.code || 'project') + '.wtpd';
   if (isElectron) {
     const p = await window.wtp.saveProject(content, saveAs ? null : store.filePath, name);
@@ -726,6 +815,7 @@ export async function boot(root) {
     if (initial) {
       try {
         setProject(normalise(JSON.parse(initial.content)), initial.path);
+        afterOpen();
         started = true;
       } catch {
         /* ignore */

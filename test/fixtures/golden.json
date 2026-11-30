@@ -758,5 +758,85 @@
    "fail": 0
   },
   "sls": "39/39"
+ },
+ "v1.9.0-cap25.wtpd": {
+  "Qd": 25000,
+  "route": "conventional",
+  "nTrains": 2,
+  "alum": 40.432443,
+  "sedArea": 525.3,
+  "filterArea": 138.88889,
+  "nFilters": 4,
+  "clDose": 4.4882353,
+  "cwrVolume": 4166.6667,
+  "totalHead": 6.4054623,
+  "maxDemandKVA": 834.58274,
+  "capex": 7784537400,
+  "checks": {
+   "ok": 198,
+   "warn": 0,
+   "fail": 0
+  },
+  "sls": "39/39"
+ },
+ "v1.9.0-dry.wtpd": {
+  "Qd": 12500,
+  "route": "conventional",
+  "nTrains": 2,
+  "alum": 24.295277,
+  "sedArea": 262.8,
+  "filterArea": 69.444444,
+  "nFilters": 4,
+  "clDose": 4.4882353,
+  "cwrVolume": 2083.3333,
+  "totalHead": 6.2020254,
+  "maxDemandKVA": 365.24036,
+  "capex": 4808554200,
+  "checks": {
+   "ok": 210,
+   "warn": 0,
+   "fail": 0
+  },
+  "sls": "39/39"
+ },
+ "v1.9.0-rural.wtpd": {
+  "Qd": 2300,
+  "route": "ssf",
+  "nTrains": 2,
+  "alum": null,
+  "sedArea": 520,
+  "filterArea": 638.88889,
+  "nFilters": 4,
+  "clDose": 2.9882353,
+  "cwrVolume": 383.33333,
+  "totalHead": 2.9886243,
+  "maxDemandKVA": 110.17059,
+  "capex": 1261571100,
+  "checks": {
+   "ok": 121,
+   "warn": 0,
+   "fail": 0
+  },
+  "sls": "39/39"
+ },
+ "v1.9.0-wet.wtpd": {
+  "Qd": 42000,
+  "route": "conventional",
+  "nTrains": 2,
+  "alum": 40.432443,
+  "sedArea": 877.8,
+  "filterArea": 233.33333,
+  "nFilters": 4,
+  "clDose": 4.4882353,
+  "cwrVolume": 7000,
+  "totalHead": 6.4921869,
+  "maxDemandKVA": 1287.1963,
+  "capex": 11614800000,
+  "checks": {
+   "ok": 200,
+   "warn": 0,
+   "fail": 0
+  },
+  "sls": "39/39"
  }
 }

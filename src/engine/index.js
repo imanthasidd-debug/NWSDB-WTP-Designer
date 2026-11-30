@@ -47,7 +47,7 @@ export const SETUP_DEFAULTS = {
   designer: '',
   checker: '',
   approver: '',
-  date: new Date().toISOString().slice(0, 10),
+  date: '', // set to today when a project is created (newProject / DEFAULT_INPUTS)
   revision: 'A',
   drawnBy: '',
   drawingStatus: 'Preliminary design', // shown in the drawing title block
@@ -99,7 +99,11 @@ export const MODULES = [
 ];
 
 export const DEFAULT_INPUTS = () => ({
-  setup: { ...SETUP_DEFAULTS, tbPosts: SETUP_DEFAULTS.tbPosts.map((p) => ({ ...p })) },
+  setup: {
+    ...SETUP_DEFAULTS,
+    date: new Date().toISOString().slice(0, 10),
+    tbPosts: SETUP_DEFAULTS.tbPosts.map((p) => ({ ...p })),
+  },
   ...Object.fromEntries(MODULES.filter(([, m]) => m.DEFAULTS).map(([k, m]) => [k, deepClone(m.DEFAULTS)])),
 });
 
@@ -122,13 +126,21 @@ export function criteriaFor(project) {
   return c;
 }
 
-export function computeAll(project) {
+/**
+ * Full plant calculation. Options are for tests only: wrapRes(res) may return a Proxy of the results object and
+ * onModule(key) is called before each design step (used to check that a step reads only earlier results).
+ * @param {any} project
+ * @param {{ wrapRes?: (res: any) => any, onModule?: (key: string) => void }} [opts]
+ */
+export function computeAll(project, { wrapRes, onModule } = {}) {
   const inp = project.inputs;
   const crit = criteriaFor(project);
-  const res = {};
+  const raw = {};
+  const res = wrapRes ? wrapRes(raw) : raw;
   const errors = {};
   const ctx = { inp, crit, res, water: null };
   for (const [key, mod] of MODULES) {
+    onModule?.(key);
     try {
       if (key === 'process' || key === 'coag') {
         // water properties become available once temperature is known
@@ -183,5 +195,5 @@ export function computeAll(project) {
   } catch (e) {
     errors.chain = String(e && e.stack ? e.stack : e);
   }
-  return { ...res, checks: all, summary, d2, d3, errors, water: ctx.water, chain };
+  return { ...raw, checks: all, summary, d2, d3, errors, water: ctx.water, chain };
 }

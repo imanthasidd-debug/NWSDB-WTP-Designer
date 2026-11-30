@@ -412,6 +412,67 @@ export function kpiSnapshot(r) {
   return { vals, status };
 }
 
+/**
+ * Key results recorded in a saved project ("as issued"), keyed by label so that a later version of the program can
+ * compare them with its own results (compareIssued). Keep KPI labels stable: a renamed label shows as a change.
+ */
+export function issuedSnapshot(r, { at = new Date().toISOString(), rates = '' } = {}) {
+  const kpi = {};
+  for (const k of KPI_DEFS) {
+    let x = null;
+    try {
+      x = k.get(r);
+    } catch {
+      x = null;
+    }
+    const v = x === null || x === undefined ? null : num(x);
+    if (v !== null) kpi[k.label] = +v.toPrecision(6);
+  }
+  const s = r?.summary || {};
+  return { at, rates, kpi, checks: { ok: s.ok ?? 0, warn: s.warn ?? 0, fail: s.fail ?? 0 } };
+}
+/**
+ * What differs between the results recorded when a project was saved and its results now (same inputs, so a
+ * difference comes from a changed method or rate): items changed by more than rel (0.5 %), in train order.
+ */
+export function compareIssued(issued, r, { rel = 0.005, rates = '' } = {}) {
+  if (!issued?.kpi) return null;
+  const snap = issuedSnapshot(r);
+  const now = snap.kpi;
+  const items = [];
+  for (const label of new Set([...Object.keys(issued.kpi), ...Object.keys(now)])) {
+    const def = KPI_DEFS.find((k) => k.label === label) || { stage: '', label, unit: '', dp: 2 };
+    const a = issued.kpi[label] ?? null,
+      b = now[label] ?? null;
+    if (a === b) continue;
+    if (a !== null && b !== null) {
+      const d = b - a;
+      if (Math.abs(d) <= rel * Math.max(Math.abs(a), Math.abs(b)) || Math.abs(d) < 10 ** -def.dp / 2) continue;
+    }
+    items.push({
+      stage: def.stage,
+      label,
+      unit: def.unit,
+      dp: def.dp,
+      from: a,
+      to: b,
+      pct: a !== null && b !== null && Math.abs(a) > 1e-9 ? ((b - a) / Math.abs(a)) * 100 : null,
+    });
+  }
+  const ord = (m) => {
+    const i = KPI_ORDER.indexOf(m);
+    return i < 0 ? 99 : i;
+  };
+  items.sort((u, v) => ord(u.stage) - ord(v.stage));
+  const c0 = issued.checks || {},
+    c1 = snap.checks;
+  const checks = c0.fail !== c1.fail || c0.warn !== c1.warn ? { from: c0, to: c1 } : null;
+  const ratesChanged = !!(issued.rates && rates && issued.rates !== rates);
+  return items.length || checks || ratesChanged
+    ? { items, checks, rates: ratesChanged ? [issued.rates, rates] : null }
+    : null;
+}
+
 /** differences between two snapshots, in train order */
 export function diffSnapshots(a, b, { rel = 0.002 } = {}) {
   if (!a || !b) return { items: [], status: [] };

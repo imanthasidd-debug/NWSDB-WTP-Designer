@@ -8,6 +8,10 @@
 // "WTP Designer licence key generator") can issue them; the app carries the public key only.
 //   full  – turns this copy into the full version on this computer
 //   ext   – extends the trial on this computer until the date in the key
+//
+// Accepted risk: the HMAC secret of the trial records ships inside the trial edition (minified, in app.asar, Electron
+// fuses set), so someone who unpacks it could forge a longer trial on their own computer. Licence keys cannot be
+// forged that way – they need the owner's private Ed25519 key. Keep the repository private.
 'use strict';
 const fs = require('node:fs');
 const os = require('node:os');
@@ -16,7 +20,7 @@ const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 
 const DAY = 86400000;
-const PUBLIC_X = 'tl8FQXT7bDwd_N1qdi-YWXKSPkUCU5_qQjermZOkzE0';
+const { PUBLIC_X } = require('./keys.js');
 const HMAC = 'nwsdb-wtp-designer/trial/2026/7c1f5e0b93a4';
 const REG_KEY = 'HKCU\\Software\\NWSDB WTP Designer';
 const isWin = process.platform === 'win32';

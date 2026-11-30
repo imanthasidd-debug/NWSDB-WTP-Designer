@@ -3,7 +3,9 @@ import { computeAll, newProject } from '../engine/index.js';
 import { deepClone, deepMerge } from '../core/util.js';
 import { canEdit } from './edition.js';
 import { DEFAULT_INPUTS } from '../engine/index.js';
-import { diffSnapshots, kpiSnapshot } from '../engine/chain.js';
+import { diffSnapshots, issuedSnapshot, kpiSnapshot } from '../engine/chain.js';
+import { VERSION } from './version.js';
+import { RATES } from '../core/ratebook.js';
 import { logEngineErrors, logError } from './diag.js';
 
 const listeners = new Set();
@@ -47,7 +49,11 @@ export function saveSettings() {
   }
 }
 
-/** normalise a loaded project so every module has complete inputs */
+// ---- project file format. `schema` is the number of the last migration below that the file has been through. Files
+// written before v1.10 have no schema but carry flags (d2 v1.1, rb2025 v1.4, rb2026 v1.8.1) that give it. The flags
+// are still written, so that older versions of the program open new files without resetting their rates.
+// To change the format: add a migration at the end (never edit or reorder old ones) and add a fixture file.
+export const SCHEMA = 3;
 // prices / rates that v1.3 and earlier stored as indicative values – reset to the NWSDB Rate Book 2025 on opening
 const RB2025_RESET = {
   cost: [
@@ -91,35 +97,99 @@ const RB2025_RESET = {
   stab: ['price'],
   energy: ['energyRate', 'demandRate', 'fixedCharge', 'dieselPrice'],
 };
+/** ordered migrations: each one changes the raw saved inputs (before they are merged with the defaults) */
+export const MIGRATIONS = [
+  {
+    to: 1,
+    what: 'NWSDB Design Manual D2 rules (v1.1): own diurnal pattern kept, dry-well pumps → horizontal, surge choice',
+    run(p) {
+      const inp = p.inputs;
+      if (inp.storage?.pattern && !inp.storage.patternMode) inp.storage.patternMode = 'custom';
+      if (inp.intake?.pumpKind === 'dryWell') inp.intake.pumpKind = 'horizontal';
+      if (p.version === 1)
+        for (const k of ['intake', 'storage'])
+          if (typeof inp[k]?.surgeProtect === 'boolean') inp[k].surgeProtect = inp[k].surgeProtect ? 'yes' : 'auto';
+    },
+  },
+  {
+    to: 2,
+    rates: true,
+    what: 'indicative prices of v1.3 and earlier reset to the NWSDB Rate Book 2025',
+    run(p) {
+      for (const [mod, keys] of Object.entries(RB2025_RESET))
+        for (const k of keys) if (p.inputs[mod]) delete p.inputs[mod][k];
+    },
+  },
+  {
+    to: 3,
+    rates: true,
+    what: 'values that v1.4–1.8.0 stored from the 2025 book reset to NWSDB Rates 2026 (circular CQS/22/2026/98)',
+    run(p) {
+      if (p.inputs.energy?.dieselPrice === 289) delete p.inputs.energy.dieselPrice;
+      if (p.inputs.cost?.usd === 300) delete p.inputs.cost.usd;
+    },
+  },
+];
+/** format number of a saved project (files of v1.9 and earlier: worked out from their flags) */
+export const schemaOf = (p) => (Number.isInteger(p?.schema) ? p.schema : p?.rb2026 ? 3 : p?.rb2025 ? 2 : p?.d2 ? 1 : 0);
+const verParts = (v) =>
+  String(v || '')
+    .match(/^(\d+)\.(\d+)\.(\d+)/)
+    ?.slice(1)
+    .map(Number) || null;
+/** true when version a is newer than b ('1.10.0' > '1.9.2'); unknown versions are never newer */
+export function newerVersion(a, b) {
+  const x = verParts(a),
+    y = verParts(b);
+  if (!x || !y) return false;
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i];
+  return false;
+}
+
+/**
+ * Normalise a loaded project so every module has complete inputs: run the migrations the file has not been through,
+ * then merge with the defaults (unknown keys – e.g. from a newer version – are kept). Marks on the result, removed
+ * by the caller after use: migratedRates (rates were reset; kept when normalised again), newerFile ({schema,
+ * savedWith} when the file comes from a newer version). Neither is written to a file (projectFileText).
+ */
 export function normalise(p) {
-  if (p && p.inputs && !p.rb2025) {
+  const from = schemaOf(p);
+  const todo = p && p.inputs ? MIGRATIONS.filter((m) => m.to > from) : [];
+  if (todo.length) {
     p = JSON.parse(JSON.stringify(p));
-    for (const [mod, keys] of Object.entries(RB2025_RESET))
-      for (const k of keys) if (p.inputs[mod]) delete p.inputs[mod][k];
-    p.migratedRB2025 = true;
-  }
-  // NWSDB Rates 2026 (circular CQS/22/2026/98): values that v1.4–1.8 stored from the 2025 book are reset to 2026
-  if (p && p.inputs && !p.rb2026) {
-    p = JSON.parse(JSON.stringify(p));
-    if (p.inputs.energy?.dieselPrice === 289) delete p.inputs.energy.dieselPrice;
-    if (p.inputs.cost?.usd === 300) delete p.inputs.cost.usd;
-    if (!p.migratedRB2025) p.migratedRB2026 = true;
+    for (const m of todo) m.run(p);
   }
   const base = newProject();
   const out = { ...base, ...p, inputs: deepMerge(DEFAULT_INPUTS(), p.inputs || {}), criteria: p.criteria || {} };
-  // projects saved before the NWSDB D2 update (v1.0): keep their diurnal pattern and pump choices
-  const st = p.inputs?.storage;
-  if (st && st.pattern && !st.patternMode) out.inputs.storage.patternMode = 'custom';
-  if (p.inputs?.intake?.pumpKind === 'dryWell') out.inputs.intake.pumpKind = 'horizontal';
-  if (p.version === 1 && !p.d2) {
-    for (const k of ['intake', 'storage'])
-      if (typeof p.inputs?.[k]?.surgeProtect === 'boolean')
-        out.inputs[k].surgeProtect = p.inputs[k].surgeProtect ? 'yes' : 'auto';
-  }
+  delete out.migratedRB2025; // marks of v1.4–1.9
+  delete out.migratedRB2026;
+  delete out.newerFile;
+  out.schema = Math.max(SCHEMA, from); // a newer file keeps its number, so the newer version does not migrate it again
   out.d2 = true;
   out.rb2025 = true;
   out.rb2026 = true;
+  if (todo.some((m) => m.rates)) out.migratedRates = true;
+  if (from > SCHEMA || newerVersion(p.savedWith, VERSION))
+    out.newerFile = { schema: from, savedWith: p.savedWith || '' };
   return out;
+}
+
+/**
+ * The project as written to a .wtpd file or backup: with the program version, the rates in use and a snapshot of the
+ * key results, so that a later version can show what changed in the results of an issued design.
+ */
+export function projectFileText() {
+  if (jobs.size) {
+    recompute(); // a worker calculation is still on its way – the saved snapshot must match the saved inputs
+    emit('results');
+  }
+  const issued = issuedSnapshot(store.results, { rates: RATES.id }); // results of exactly the inputs written
+  const { migratedRates, newerFile, ...p } = store.project;
+  return JSON.stringify(
+    { ...p, schema: Math.max(SCHEMA, schemaOf(p)), savedWith: VERSION, saved: issued.at, issued },
+    null,
+    1,
+  );
 }
 
 /** full plant calculation on the screen thread (used at start-up, for undo / redo / resets and when there is no worker) */
@@ -144,10 +214,22 @@ function startWorker() {
   if (workerState !== 'off' || typeof Worker === 'undefined' || typeof document === 'undefined') return;
   workerState = 'starting';
   try {
-    const w = new Worker(new URL('engine.worker.js', document.baseURI));
+    // the worker has its own copy of the engine: a rate pack in use here goes with it, in its name (read while the
+    // worker's rate book loads, before any calculation – src/core/ratebook.js packForThisThread)
+    const pack = RATES.source === 'pack' ? globalThis.window?.wtp?.ratePack?.pack : null;
+    const w = new Worker(new URL('engine.worker.js', document.baseURI), {
+      name: pack ? `wtp-engine ${JSON.stringify({ ratePack: pack })}` : 'wtp-engine',
+    });
     w.onmessage = (e) => {
       const m = e.data || {};
       if (m.ready) {
+        if (m.rates !== RATES.id) {
+          // never mix results of two rate sets: keep calculating on the screen thread
+          logError('calculation worker', `uses ${m.rates}, the window ${RATES.id} – worker not used`, 'warn');
+          w.terminate();
+          workerState = 'failed';
+          return;
+        }
         worker = w;
         workerState = 'ready';
         return;
@@ -408,10 +490,9 @@ export const backupName = () => {
 export function backupNow() {
   const w = globalThis.window?.wtp;
   if (!w?.backup || !store.project) return;
-  const json = JSON.stringify({ ...store.project, saved: new Date().toISOString() }, null, 1);
   const cmp = JSON.stringify(store.project);
   if (cmp === lastBackup.json) return;
   lastBackup = { t: Date.now(), json: cmp };
-  w.backup(json, backupName()).catch?.(() => {});
+  w.backup(projectFileText(), backupName()).catch?.(() => {});
 }
 export const emitAll = () => emit('project');

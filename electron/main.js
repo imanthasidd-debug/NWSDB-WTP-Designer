@@ -4,6 +4,8 @@ const { app, BrowserWindow, ipcMain, dialog, shell, Menu, nativeTheme } = requir
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
+const files = require('./files.js');
+const ratepack = require('./ratepack.js');
 
 const APP_ID = 'lk.gov.nwsdb.wtpdesigner';
 const TRIAL_DAYS = 0; // 0 = full edition; scripts/package-win.sh sets the number of days for the trial edition
@@ -55,11 +57,7 @@ const dataDir = (sub) => {
   fs.mkdirSync(d, { recursive: true });
   return d;
 };
-const writeAtomic = (file, content) => {
-  const tmp = `${file}.tmp`;
-  fs.writeFileSync(tmp, content, 'utf8');
-  fs.renameSync(tmp, file);
-};
+const { writeAtomic } = files;
 const LOG_MAX = 1024 * 1024; // 1 MB, then wtp.log → wtp.1.log
 /** append one entry to <app data>/Logs/wtp.log – never throws */
 function logLine(level, where, msg) {
@@ -80,9 +78,17 @@ function logLine(level, where, msg) {
 process.on('uncaughtExceptionMonitor', (err) => logLine('error', 'main', err));
 process.on('unhandledRejection', (err) => logLine('error', 'main (promise)', err));
 
-const isProjectFile = (p) => typeof p === 'string' && /\.(wtpd|json)$/i.test(p) && fs.existsSync(p);
+const isProjectFile = (p) => typeof p === 'string' && files.PROJECT_EXT.test(p) && fs.existsSync(p);
 const fileFromArgv = (argv) => argv.slice(1).find((a) => !a.startsWith('-') && isProjectFile(a)) || null;
-const readProject = (p) => ({ path: p, content: fs.readFileSync(p, 'utf8') });
+// project files opened or saved here: the only paths the window may save to without the Save dialog
+let knownList = null;
+const known = () => (knownList ||= files.knownFiles(path.join(app.getPath('userData'), 'known-files.json')));
+/** read a project file the user chose (dialog, double-click, command line) and remember it as a save target */
+const readProject = (p) => {
+  const content = fs.readFileSync(p, 'utf8');
+  known().remember(p);
+  return { path: p, content };
+};
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -252,17 +258,46 @@ ipcMain.handle('open-project', async () => {
   return readProject(r.filePaths[0]);
 });
 ipcMain.handle('save-project', async (_e, content, filePath, defaultName) => {
-  let p = filePath && path.isAbsolute(filePath) ? filePath : null;
-  if (!p) {
-    const r = await dialog.showSaveDialog(win, {
-      title: 'Save project',
-      defaultPath: path.join(docsDir(), defaultName || 'project.wtpd'),
-      filters: FILTERS.wtpd,
+  const asked = typeof filePath === 'string' && path.isAbsolute(filePath) ? path.resolve(filePath) : null;
+  // the window may overwrite only a file this program opened or saved; any other path goes through the Save dialog
+  let p = asked && known().allowed(asked) ? asked : null;
+  let suggest = asked && files.PROJECT_EXT.test(asked) ? asked : path.join(docsDir(), defaultName || 'project.wtpd');
+  if (p && known().changed(p)) {
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'warning',
+      title: 'File changed',
+      message: `${path.basename(p)} was changed by another program after you opened it.`,
+      detail:
+        'Someone else may have saved it (for example on a shared drive). Save your version under a new name to keep both, or overwrite the file with your version.',
+      buttons: ['Save as…', 'Overwrite', 'Cancel'],
+      defaultId: 0,
+      cancelId: 2,
+      noLink: true,
     });
-    if (r.canceled || !r.filePath) return null;
-    p = r.filePath;
+    if (response === 2) return null;
+    if (response === 0) {
+      p = null;
+      suggest = asked.replace(files.PROJECT_EXT, '') + ' (my version).wtpd';
+    }
   }
-  fs.writeFileSync(p, content, 'utf8');
+  if (!p) {
+    const r = await dialog.showSaveDialog(win, { title: 'Save project', defaultPath: suggest, filters: FILTERS.wtpd });
+    if (r.canceled || !r.filePath) return null;
+    p = files.PROJECT_EXT.test(r.filePath) ? r.filePath : `${r.filePath}.wtpd`;
+  }
+  try {
+    files.saveProjectFile(p, String(content)); // new file flushed, previous version kept as <name>.wtpd.bak
+  } catch (err) {
+    logLine('error', 'save', err);
+    await dialog.showMessageBox(win, {
+      type: 'error',
+      title: 'Not saved',
+      message: `Could not save ${path.basename(p)}.`,
+      detail: `${err.message || err}\n\nThe file may be read-only, open in another program or on a drive that is not connected. Try Save as… to another folder.`,
+    });
+    return null;
+  }
+  known().remember(p);
   app.addRecentDocument(p);
   return p;
 });
@@ -340,23 +375,26 @@ ipcMain.on('set-theme', (_e, theme) => {
     /* not supported on this platform */
   }
 });
-ipcMain.on('close-response', (_e, ok) => {
-  if (ok && win) {
-    forceClose = true;
-    win.close();
-  }
+ipcMain.on('close-response', async (_e, ok) => {
+  if (!ok) relaunch = false;
+  if (!ok || !win) return;
+  await autosaveWriter?.idle(); // the last autosave reaches the disk before the program ends
+  forceClose = true;
+  win?.close();
 });
 ipcMain.on('quit', () => {
   if (win) win.close();
 });
 
 // ------------------------------------------------------------------ autosave (crash recovery) and backups
+// written in the background, newest content only, so a big project never holds up the window
+let autosaveWriter = null;
+const autosaver = () =>
+  (autosaveWriter ||= files.coalescedWriter(path.join(dataDir('Recovery'), 'autosave.json'), (err) =>
+    logLine('error', 'autosave', err),
+  ));
 ipcMain.on('autosave-write', (_e, content) => {
-  try {
-    writeAtomic(path.join(dataDir('Recovery'), 'autosave.json'), String(content));
-  } catch (err) {
-    logLine('error', 'autosave', err);
-  }
+  autosaver().write(String(content));
 });
 ipcMain.handle('autosave-read', () => {
   try {
@@ -368,6 +406,18 @@ ipcMain.handle('autosave-read', () => {
   }
 });
 const BACKUPS_KEEP = 20; // per project
+const BACKUPS_MAX_BYTES = 500 * 2 ** 20; // whole Backups folder; projects without a backup for a year are removed
+let lastPrune = 0;
+const pruneBackups = (keepDir) => {
+  if (Date.now() - lastPrune < 3600 * 1000) return; // at most once an hour
+  lastPrune = Date.now();
+  try {
+    const n = files.pruneBackups(dataDir('Backups'), { maxBytes: BACKUPS_MAX_BYTES, maxAgeDays: 365, keepDir });
+    if (n) logLine('info', 'backup', `${n} old backup file(s) removed (folder size limit / not used for a year)`);
+  } catch (err) {
+    logLine('error', 'backup', err);
+  }
+};
 const safeName = (s) =>
   String(s || 'project')
     // eslint-disable-next-line no-control-regex -- control characters are not allowed in Windows file names
@@ -391,6 +441,7 @@ ipcMain.handle('backup-write', (_e, content, name) => {
       .sort();
     for (const old of all.slice(0, Math.max(0, all.length - BACKUPS_KEEP)))
       fs.rmSync(path.join(dir, old), { force: true });
+    pruneBackups(path.basename(dir));
     return f;
   } catch (err) {
     logLine('error', 'backup', err);
@@ -419,11 +470,70 @@ ipcMain.handle('backup-read', (_e, p) => {
   const root = dataDir('Backups');
   const full = path.resolve(String(p || ''));
   if (!full.startsWith(root + path.sep) || !full.endsWith('.wtpd') || !fs.existsSync(full)) return null; // only files in the Backups folder
-  return readProject(full);
+  return { path: null, content: fs.readFileSync(full, 'utf8') }; // opened as unsaved work, never a save target
 });
 ipcMain.handle('open-data-folder', (_e, sub) =>
-  shell.openPath(dataDir(['Backups', 'Logs', 'Recovery'].includes(sub) ? sub : 'Backups')),
+  shell.openPath(dataDir(['Backups', 'Logs', 'Recovery', 'Rates'].includes(sub) ? sub : 'Backups')),
 );
+
+// ------------------------------------------------------------------ rate packs (<app data>/Rates, signed .wtprates files)
+let rates = null; // { pack, file, rejected } – read once: a pack takes effect when the program starts
+const ratesNow = () => {
+  if (rates) return rates;
+  rates = ratepack.loadPacks(dataDir('Rates'), { appVersion: app.getVersion() });
+  for (const r of rates.rejected) logLine('warn', 'rates', `${r.file} not used: ${r.error}`);
+  if (rates.pack) logLine('info', 'rates', `using ${rates.pack.id} (${rates.file})`);
+  return rates;
+};
+ipcMain.on('rate-pack', (e) => {
+  try {
+    const r = ratesNow();
+    e.returnValue = { pack: r.pack, file: r.file, rejected: r.rejected };
+  } catch (err) {
+    logLine('error', 'rates', err);
+    e.returnValue = { pack: null, file: '', rejected: [] };
+  }
+});
+ipcMain.handle('rates-install', async () => {
+  const r = await dialog.showOpenDialog(win, {
+    title: 'Install a rate pack',
+    defaultPath: docsDir(),
+    properties: ['openFile'],
+    filters: [{ name: 'WTP Designer rate pack', extensions: ['wtprates'] }],
+  });
+  if (r.canceled || !r.filePaths[0]) return null;
+  try {
+    const text = fs.readFileSync(r.filePaths[0], 'utf8');
+    const v = ratepack.verifyPack(text, { appVersion: app.getVersion() });
+    if (!v.ok) return v;
+    writeAtomic(path.join(dataDir('Rates'), `${safeName(v.pack.id)}.wtprates`), text);
+    logLine('info', 'rates', `installed ${v.pack.id} from ${r.filePaths[0]}`);
+    return { ok: true, pack: v.pack };
+  } catch (err) {
+    logLine('error', 'rates', err);
+    return { ok: false, error: String(err.message || err) };
+  }
+});
+ipcMain.handle('rates-remove', () => {
+  try {
+    const dir = dataDir('Rates');
+    for (const n of fs.readdirSync(dir)) if (/\.wtprates$/i.test(n)) fs.rmSync(path.join(dir, n), { force: true });
+    logLine('info', 'rates', 'rate packs removed – built-in rates from the next start');
+    return true;
+  } catch (err) {
+    logLine('error', 'rates', err);
+    return false;
+  }
+});
+// restart (new rates): the window is closed the normal way (asks to save), then the program starts again
+let relaunch = false;
+ipcMain.on('restart', () => {
+  relaunch = true;
+  if (win) win.close();
+});
+app.on('will-quit', () => {
+  if (relaunch) app.relaunch();
+});
 
 // ------------------------------------------------------------------ error log and diagnostics
 ipcMain.on('log', (_e, level, where, msg) =>
@@ -461,5 +571,6 @@ ipcMain.handle('diagnostics', () => ({
   memGB: +(os.totalmem() / 2 ** 30).toFixed(1),
   locale: app.getLocale(),
   edition: TRIAL_DAYS ? `trial (${TRIAL_DAYS} days)` : 'full',
+  rates: rates?.pack ? `${rates.pack.id} (${rates.file})` : 'built-in',
   dataFolder: app.getPath('userData'),
 }));

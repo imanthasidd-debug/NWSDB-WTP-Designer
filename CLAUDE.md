@@ -18,8 +18,11 @@ version history.
 - **Engineering content follows NWSDB Design Manuals D2 (1989) and D3 (2020), SLS 614:2013 and the current NWSDB
   rates.** Every rule cites its clause; where the manual is silent, say so and use stated good practice.
 - **Never commit licence secrets.** The Ed25519 private signing key and the "Licence Key Generator" HTML are kept by
-  the owner outside the repo (`.gitignore` blocks them). Keep this repository **private**: `electron/licence.js`
-  contains the HMAC secret of the trial records.
+  the owner outside the repo (`.gitignore` blocks them). The same key signs rate packs (`scripts/ratepack/`), with a
+  different signed prefix so the two cannot be swapped. Keep this repository **private**: `electron/licence.js`
+  contains the HMAC secret of the trial records. Accepted risk: the secret ships inside the (minified, asar-packed,
+  fused) trial edition, so a determined user could forge a longer trial on their own PC; full licences cannot be
+  forged (Ed25519). If this matters, move trial records to signed server-issued tokens.
 - Plain, short English in the UI (users are NWSDB engineers and operators).
 
 ## Commands
@@ -33,12 +36,16 @@ npm run typecheck                # TypeScript checkJs of src/core and src/engine
 npm run format                   # Prettier (format:check in CI); data tables, CSS, HTML and Markdown are not formatted
 npm run check                    # lint + typecheck + format:check + test – what the GitHub "Checks" workflow runs first
 ```
-Test suites (`npm test` runs all four): `test/engine.test.mjs` (369 checks without the licence key),
-`test/fixtures.test.mjs` (38 projects saved by v1.1.0–v1.8.2 must open, calculate without errors and match
+Test suites (`npm test` runs them all): `test/engine.test.mjs` (369 checks without the licence key),
+`test/fixtures.test.mjs` (42 projects saved by v1.1.0–v1.9.0 must open, calculate without errors and match
 `test/fixtures/golden.json` – after an intended engine change review the printed differences, then run
-`node test/fixtures.test.mjs --update`), `test/scaling.test.mjs` (every sample at 500–200,000 m³/d: no errors, totals
-never shrink with flow, results are plain data), `test/plants.test.mjs` (built-plant validation, see
-`test/plants/README.md`; only a template so far).
+`node test/fixtures.test.mjs --update`; also the file format: migrations, newer files, results snapshot),
+`test/scaling.test.mjs` (every sample at 500–200,000 m³/d: no errors, totals never shrink with flow, results are plain
+data), `test/contract.test.mjs` (a design step reads only earlier steps, changes no inputs / criteria / DEFAULTS;
+`@tarikjabiri/dxf` pinned at 2.10.1), `test/files.test.cjs` (electron/files.js: safe save, autosave writer, known
+files, backup limits), `test/ratepack.test.mjs` (rate-pack signatures with a throwaway key, what a pack may change,
+same results on screen thread and worker), `test/plants.test.mjs` (built-plant validation, see `test/plants/README.md`;
+only a template so far).
 Optional checks (need Playwright + Chromium, run `npm run build` first):
 ```
 # optional: WTP_TEST_OUT=<dir> (output folder), CHROMIUM_PATH=/opt/pw-browsers/chromium (when the Python Playwright
@@ -56,7 +63,8 @@ Packaging (Windows ZIP with installer scripts, built on Linux without wine):
 ELECTRON_ZIP=<electron-v44.7.0-win32-x64.zip> bash scripts/package-win.sh                 # full edition
 ELECTRON_ZIP=… TRIAL_DAYS=30 bash scripts/package-win.sh                                  # trial edition
 ```
-Each edition takes ~2 min; run them as separate commands. Release ZIPs (~160 MB) belong in GitHub Releases, not git.
+Each edition takes ~2 min; run them as separate commands. Release ZIPs (~160 MB) belong in GitHub Releases, not git:
+pushing a tag `v<version>` runs `.github/workflows/release.yml` (checks, both ZIPs, SHA256SUMS.txt, draft release).
 
 ## Architecture
 - `src/core/` – pure data & maths: `water.js` (properties, carbonate chemistry), `criteria.js` (criteria library,
@@ -80,8 +88,22 @@ Each edition takes ~2 min; run them as separate commands. Release ZIPs (~160 MB)
 - `src/ui/diag.js` – error log (`logError`, once per distinct error) and `diagnosticsText()`; `src/ui/version.js` –
   `VERSION` / `APP` from the build.
 - `electron/` – `main.js` (window, file dialogs, PDF via `printToPDF`, IPC; app-data folders `Recovery/`
-  autosave.json, `Backups/<project>/` (20 per project), `Logs/wtp.log`), `preload.js` (`window.wtp` bridge),
-  `licence.js` (trial edition only: trial records, machine ID, Ed25519 licence keys).
+  autosave.json, `Backups/<project>/` (20 per project, folder ≤ 500 MB, projects unused for a year removed),
+  `Logs/wtp.log`, `Rates/` rate packs, `known-files.json`), `files.js` (no Electron: safe save `saveProjectFile` →
+  `.saving` + fsync + `.bak` + rename, `coalescedWriter` for autosave, `knownFiles` = the only paths the window may
+  save to without the Save dialog + external-change check, `pruneBackups`), `ratepack.js` (verify / sign / load
+  `.wtprates`), `keys.js` (owner's public Ed25519 key), `preload.js` (`window.wtp` bridge), `licence.js` (trial edition
+  only: trial records, machine ID, Ed25519 licence keys).
+- Project file format (`store.js`): `schema` = number of the last entry of `MIGRATIONS` applied (files of v1.9 and
+  earlier: worked out from their flags d2 / rb2025 / rb2026, which are still written for older versions). To change the
+  format, append a migration – never edit or reorder old ones – and add fixture files. `projectFileText()` writes
+  `savedWith`, `schema` and `issued` (key results + rates id, `issuedSnapshot` in `engine/chain.js`); on opening,
+  `compareIssued` shows results that moved by more than 0.5 % and files from a newer version get a warning. Keep KPI
+  labels in `KPI_DEFS` stable (they key the snapshot).
+- Rate packs: `src/core/ratebook.js` `applyRatePack` runs while the module loads (before any engine DEFAULTS read a
+  rate) with the pack from `window.wtp.ratePack` (screen) or the worker's name (worker, set in `store.js`); only
+  `RATE_PATHS` / `RATE_SCALES` can change; `RATES` = rates in use (id saved in projects, shown in Settings, diagnostics,
+  report). The worker reports its rates id and is not used if it differs. Signing: `scripts/ratepack/sign-rates.mjs`.
 - `src/ui/edition.js` – full / trial / restricted / licensed behaviour in the renderer (`canEdit`, `canExport`,
   licence dialog). Browser test of trial states: `dist/index.html?trial=N` (N = 0 → restricted mode).
 

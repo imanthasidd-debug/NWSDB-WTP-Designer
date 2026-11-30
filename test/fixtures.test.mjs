@@ -10,7 +10,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 globalThis.localStorage ??= { getItem: () => null, setItem: () => {} };
-const { normalise } = await import('../src/ui/store.js');
+const { normalise, schemaOf, SCHEMA, MIGRATIONS, newerVersion, setProject, projectFileText, store } =
+  await import('../src/ui/store.js');
+const { compareIssued } = await import('../src/engine/chain.js');
+const { VERSION } = await import('../src/ui/version.js');
+const { SAMPLES } = await import('../src/ui/samples.js');
 const { computeAll } = await import('../src/engine/index.js');
 
 const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
@@ -77,7 +81,7 @@ for (const f of files) {
     `${f}: calculation errors in ${errs.map(([k, e]) => `${k} (${String(e).split('\n')[0]})`).join(', ')}`,
   );
   const p2 = normalise(JSON.parse(JSON.stringify(p)));
-  for (const k of ['migratedRB2025', 'migratedRB2026']) {
+  for (const k of ['migratedRates', 'newerFile']) {
     delete p[k];
     delete p2[k];
   }
@@ -98,6 +102,71 @@ for (const f of files) {
     }
   }
 }
+// ---- file format: migration numbers, files of newer versions, the results snapshot written at save
+ok(
+  MIGRATIONS.map((m) => m.to).join() === [...Array(SCHEMA)].map((_, i) => i + 1).join(),
+  'migrations numbered 1…SCHEMA in order',
+);
+for (const f of files) {
+  const raw = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
+  const v = f
+    .match(/v([\d.]+)-/)[1]
+    .split('.')
+    .map(Number);
+  const want = v[1] > 8 || (v[1] === 8 && v[2] >= 1) ? 3 : v[1] >= 4 ? 2 : 1; // d2 v1.1, rb2025 v1.4, rb2026 v1.8.1
+  ok(schemaOf(raw) === want, `${f}: format ${schemaOf(raw)} worked out from its flags, expected ${want}`);
+  ok(normalise(raw).schema === SCHEMA, `${f}: format number after opening`);
+}
+{
+  const p0 = SAMPLES[0].build();
+  const old = { ...p0, schema: undefined, d2: undefined, rb2025: undefined, rb2026: undefined, version: 1 };
+  old.inputs = JSON.parse(JSON.stringify(p0.inputs));
+  old.inputs.intake.surgeProtect = true;
+  old.inputs.intake.pumpKind = 'dryWell';
+  old.inputs.energy.dieselPrice = 289;
+  const n = normalise(JSON.parse(JSON.stringify(old)));
+  ok(
+    n.inputs.intake.surgeProtect === 'yes' && n.inputs.intake.pumpKind === 'horizontal' && n.migratedRates,
+    'file of v1.0: all migrations run (surge choice, pump kind, rates reset)',
+  );
+  ok(n.inputs.energy.dieselPrice !== 289, 'file of v1.0: 2025 diesel price reset');
+  const newer = normalise({ ...p0, schema: SCHEMA + 2, savedWith: '9.1.0', futureKey: { a: 1 } });
+  ok(newer.newerFile?.schema === SCHEMA + 2 && newer.schema === SCHEMA + 2, 'newer format: reported, number kept');
+  ok(newer.futureKey?.a === 1, 'newer format: unknown data kept');
+  // (from source the version is 'dev': only a built program knows its own version)
+  ok(VERSION === 'dev' || normalise({ ...p0, savedWith: '99.0.0' }).newerFile, 'newer program version reported');
+  ok(!normalise({ ...p0, savedWith: '1.2.3' }).newerFile, 'older program version not reported');
+  ok(
+    newerVersion('1.10.0', '1.9.2') && !newerVersion('1.9.2', '1.10.0') && !newerVersion('x', '1.0.0'),
+    'version compare',
+  );
+
+  setProject(p0, null);
+  const text = projectFileText();
+  const saved = JSON.parse(text);
+  ok(
+    saved.schema === SCHEMA && saved.savedWith && saved.issued?.kpi?.['Capital cost'] > 0 && saved.issued.rates,
+    'saved file: format number, program version, rates and results snapshot',
+  );
+  ok(!('migratedRates' in saved) && !('newerFile' in saved), 'saved file: no opening marks');
+  const reopened = normalise(saved);
+  setProject(reopened, null);
+  ok(
+    compareIssued(reopened.issued, store.results, { rates: saved.issued.rates }) === null,
+    'reopened: same results, nothing reported',
+  );
+  const moved = JSON.parse(text);
+  moved.issued.kpi['Capital cost'] *= 1.1;
+  moved.issued.kpi['Plant capacity'] *= 1.003; // under 0.5 %: not reported
+  const d = compareIssued(moved.issued, store.results, { rates: saved.issued.rates });
+  ok(
+    d?.items.length === 1 && d.items[0].label === 'Capital cost' && Math.abs(d.items[0].pct + 9.09) < 0.1,
+    'changed result over 0.5 % reported',
+  );
+  const dr = compareIssued(saved.issued, store.results, { rates: 'NWSDB Rates 2027 (pack)' });
+  ok(dr?.rates?.[1] === 'NWSDB Rates 2027 (pack)', 'different rates reported');
+}
+
 if (update) {
   fs.writeFileSync(goldenFile, JSON.stringify(next, null, 1) + '\n');
   console.log(`recorded key results of ${files.length} project files in test/fixtures/golden.json`);

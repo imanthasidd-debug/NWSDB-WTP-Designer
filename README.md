@@ -7,6 +7,28 @@ storage & pumping → residuals → hydraulic profile → site layout → power 
 
 *For the National Water Supply & Drainage Board, Sri Lanka.*
 
+**Version 1.10 – safer saving, results that can be checked later, signed rate updates**
+* **Safer saving**: a project is written to a temporary file and flushed to disk before it replaces the old one, so a
+  power cut during a save cannot leave a half-written file; the previous version is kept next to it as
+  `<name>.wtpd.bak`. If the file was changed by another program or person after you opened it (e.g. on a shared
+  drive), the program asks before overwriting it (*Save as…* / *Overwrite* / *Cancel*). If a save fails (read-only
+  file, drive not connected) a message says so and nothing is lost.
+* **Results recorded with each save**: a saved project also holds its key results (capacity, unit sizes, doses,
+  power, cost, check counts), the program version and the rates used. When the file is opened in a later version that
+  gives results more than 0.5 % different (changed methods or rates), a table shows *When saved / Now / Change* before
+  the design is issued again. Files saved by a **newer** version open with a warning.
+* **Rate updates without a new program version**: new NWSDB rates can be issued as a signed rate pack (`.wtprates`)
+  and installed in *Settings → Rates*. The program checks the signature at start (a changed or unsigned file is not
+  used and is listed) and uses the newest valid pack; *Use built-in rates* goes back. The rates in use are shown in
+  Settings, in *Copy diagnostics* and in the report.
+* **Tidier data folder**: crash-recovery saves are written in the background (no pause on big projects) and finish
+  before the program closes; the Backups folder is kept under 500 MB and projects without a backup for a year are
+  removed (the newest backup of every project is always kept).
+* The project date is now the day the project is created (it was the day the program was started).
+* For developers: project file format number with an ordered migration list (`store.js`), engine contract test
+  (a design step reads only earlier steps and changes no inputs or defaults), desktop file-handling and rate-pack
+  tests, 4 more old-project files (v1.9.0), and a *Release* workflow that builds both Windows ZIPs with SHA-256 sums.
+
 **Version 1.9 – NWSDB CAD practice for drawings and DXF**
 Set up from an NWSDB working drawing (RSC sample "Intake", AutoCAD 2016, plotted with monochrome.ctb):
 * **Dimensions in millimetres, levels in metres** on every drawing – on screen, in PDF, DXF and SVG (e.g. 66500,
@@ -265,7 +287,7 @@ is listed in **Library → NWSDB Design Manual D2** and in a dedicated report ch
 
 ## Install on Windows 10 / 11
 
-1. Extract `NWSDB-WTP-Designer-1.8.2-win-x64.zip` (right-click → *Extract all*).
+1. Extract `NWSDB-WTP-Designer-<version>-win-x64.zip` (right-click → *Extract all*).
 2. Double-click **Install.cmd**. The app is installed for the current user (no administrator rights), with Start-menu and
    desktop shortcuts and the `.wtpd` project-file association. Uninstall from *Settings → Apps*.
 3. Or run it without installing: open the `NWSDB WTP Designer` folder and double-click `NWSDB WTP Designer.exe`.
@@ -315,11 +337,22 @@ with jar tests and pilot data. The tool supports, and does not replace, the judg
 src/core      water chemistry & properties, criteria library, SLS 614, Sri Lanka data, NWSDB D2 (d2.js) and D3 (d3.js) tables, calc logger
 src/engine    one pure module per design step + index.js (dependency-ordered computeAll)
 src/ui        shell, schema-driven forms, d3 charts, drawing engine (SVG + DXF), report & Excel writers, pages
-electron      main process (file dialogs, PDF export, single instance, file association), secure preload bridge, licence.js (trial edition only: trial records, machine ID, licence keys)
-test          engine.test.mjs (hand-calculation checks), functional and screenshot tests
+electron      main process (file dialogs, PDF export, single instance, file association), secure preload bridge,
+              files.js (safe save, background autosave, known files, backup limits), ratepack.js (signed rate packs),
+              keys.js (public signing key), licence.js (trial edition only: trial records, machine ID, licence keys)
+test          engine, old project files, scaling, engine contract, desktop files, rate packs, built plants (npm test);
+              UI, exports, DXF and Electron tests (see CLAUDE.md)
 ```
 
 * Run from source: `npm install` then `npm start` (Node 20+). Guidance for AI-assisted development: `CLAUDE.md`.
-* Engine tests: `npm test` (311 checks incl. specified capacity, design chain and impact ripple, D2 tables & formulae, D3 tables and annex design examples, CT tables, carbonate chemistry, continuity, every unit combination).
+* Tests: `npm test` – 369 engine checks (hand calculations, D2 / D3 tables and design examples, CT tables, carbonate chemistry, rates, every unit combination), 42 old project files with their recorded results, every sample at 500–200,000 m³/d, the engine contract, desktop file handling and rate packs.
+* **Release:** push a tag `v<version>` (package.json, `installer/install.ps1` and a README *Version* section must
+  agree): the *Release* workflow runs all checks, builds the full and 30-day trial ZIPs with `SHA256SUMS.txt` and makes
+  a draft GitHub release to review and publish. *Actions → Release → Run workflow* builds the ZIPs without a release.
+* **Issuing new rates (rate pack):** copy `scripts/ratepack/example-pack.json`, enter the new values (only the items in
+  `RATE_PATHS` / `RATE_SCALES` of `src/core/ratebook.js` can be set), then sign it with the owner's key:
+  `WTP_LICENCE_PRIVATE_KEY=<key file> node scripts/ratepack/sign-rates.mjs <pack.json>`. Send the `.wtprates` file to
+  users; they install it in *Settings → Rates*. Tables that a pack cannot change (e.g. pipe tables) still need a new
+  program version (`scripts/ratebook/`).
 * **Building a signed installer:** `npm run dist` produces an NSIS installer and a portable EXE in `release/` with the
   application icon and `.wtpd` association embedded. Sign them with the NWSDB code-signing certificate if available.
