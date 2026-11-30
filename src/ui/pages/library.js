@@ -10,6 +10,7 @@ import { canExport, edition, fmtDate, licenceDialog } from '../edition.js';
 import { CREDIT, bannerImg } from '../brand.js';
 import { APP, VERSION } from '../version.js';
 import { diagnosticsText } from '../diag.js';
+import { checkRows, drawingReport } from '../draw/check.js';
 import { RATES, checkRatePack } from '../../core/ratebook.js';
 import { REPORT_SECTIONS, buildReport } from '../report.js';
 import { locate } from '../locate.js';
@@ -116,6 +117,7 @@ export const report = {
         ]),
       );
       zip.file('A3-drawing-pack.html', packHTML(sheets, store.project.inputs.setup.name + ' – drawings'));
+      zip.file('drawing-check-report.csv', csvText(checkRows(drawingReport(r, store.project.inputs.setup))));
       const data = await zip.generateAsync({ type: 'uint8array' });
       await saveFile(
         (store.project.inputs.setup.code || 'WTP') + '-drawings.zip',
@@ -163,10 +165,61 @@ export const report = {
           h('button', { class: 'btn ghost', onclick: refresh }, icon('reset'), 'Refresh'),
         ],
       }),
+      drawingChecksCard(),
       frame,
     ];
   },
 };
+
+/** the drawing check report of this design (src/ui/draw/check.js) */
+function drawingChecksCard() {
+  const rep = drawingReport(store.results, store.project.inputs.setup);
+  const { pass, warn, fail } = rep.summary;
+  const open = rep.rows.filter((x) => x.status !== 'pass');
+  const rules = [...new Set(rep.rows.map((x) => x.rule))];
+  return card(
+    'Drawing checks',
+    h(
+      'div',
+      null,
+      h(
+        'div',
+        { class: 'small', style: { marginBottom: '8px' } },
+        h('b', null, `${pass} passed · ${warn} to review · ${fail} failed`),
+        ' – every drawing is checked against the design: dimensions measured from the geometry, levels at their drawn height and equal to the hydraulic profile, water falling along the flow, drawn tank areas and volumes within 1 % of the design, standard scales',
+        rep.forConstruction ? ', and checked / approved names before issue for construction.' : '.',
+      ),
+      rep.forConstruction && !rep.issuable
+        ? h(
+            'div',
+            { class: 'note warn', style: { marginBottom: '8px' } },
+            icon('alert'),
+            h(
+              'div',
+              null,
+              'The sheets show "NOT FOR CONSTRUCTION – DRAWING CHECKS OPEN" until every check passes and Project setup names the checker and the approver.',
+            ),
+          )
+        : null,
+      open.length
+        ? table(
+            [
+              { k: 'status', l: '', v: (x) => statusBadge(x.status === 'pass' ? 'ok' : x.status) },
+              { k: 'drawing', l: 'Drawing' },
+              { k: 'rule', l: 'Check' },
+              { k: 'detail', l: 'Detail' },
+            ],
+            open,
+          )
+        : h('div', { class: 'small muted' }, `All ${rules.length} kinds of check passed on every drawing.`),
+      h(
+        'div',
+        { class: 'small muted', style: { marginTop: '6px' } },
+        'The full report is in the DXF + SVG (ZIP) as drawing-check-report.csv.',
+      ),
+    ),
+  );
+}
 
 // ------------------------------------------------------------------ Criteria library
 export const criteria = {

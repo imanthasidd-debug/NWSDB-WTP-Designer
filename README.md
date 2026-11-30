@@ -7,6 +7,33 @@ storage & pumping → residuals → hydraulic profile → site layout → power 
 
 *For the National Water Supply & Drainage Board, Sri Lanka.*
 
+**Version 1.12 – drawings checked against the design**
+* **Same level on every drawing.** Sections of the sedimentation tanks, clarifiers, DAF units, flocculators and the
+  chlorine contact tank now give their levels in m above MSL from the hydraulic calculation (they showed levels from
+  their own floor, e.g. "WL 3.5 (rel.)"), with the floor level added; they read the same as the hydraulic profile.
+* **Fix – clear water reservoir sections**: the 0.3 m dead water below LWL was missing, so the reservoir was drawn
+  300 mm shallow and its LWL (16.30) differed from the one used for the pump lift (16.00). Floor and LWL now come
+  from the calculation; the depth dimension runs LWL → TWL.
+* Levels are written as in NWSDB drawings, always with two decimals (GL 20.00, TWL 23.94).
+* **Dimensions are measured from the geometry**, never typed: a dimension text always shows the drawn length in mm.
+* **Drawing check report** (*Design report* page and `drawing-check-report.csv` in the DXF + SVG ZIP): dimensions
+  measured from the geometry, level marks at their drawn height, section water levels equal to the hydraulic profile,
+  water falling along the gravity flow, drawn tank areas and volumes within 1 % of the design, standard scales. With
+  the drawing status *For construction*, sheets say **NOT FOR CONSTRUCTION – DRAWING CHECKS OPEN** until every check
+  passes and Project setup names the checker and the approver.
+* **A3 sheets**: drawings are fitted with their text at the printed size, so they come out larger (the hydraulic
+  profile at 1:500 instead of 1:1000); drawing text 3.5 mm, never under 2.5 mm; title-strip text at least 1.8 mm;
+  standard scales only (1:5 … 1:50000 in the 1-2-5 series, with 1:25, 1:250, 1:2500); the caption never runs over
+  the scale bar.
+* **100 mm calibration bar** on every sheet (PDF and DXF): printed at 100 % it measures 100 mm.
+* **Design data table** on unit sheets (design flow, number and size of units, loading rates, detention, levels) from
+  the design results.
+* **Coordinate system and benchmark** (*Project setup → Drawing title block*): SLD99 (EPSG:5235) or Kandawala
+  (EPSG:5234) and the survey benchmark are stated in the notes of every sheet.
+* For developers: `src/ui/draw/check.js` (drawing checks), `datatable.js`, `test/drawings.test.mjs` (every sample ×
+  8 process variants: no failed check; and the checks catch a wrong level, rising water, a drawn size off the design,
+  issue without approval), `test/validate_pdf_scale.py` (A3 page size and the 100 mm bar in the exported PDF, in CI).
+
 **Version 1.11 – Windows Setup, safer everyday use, self-test**
 * **Setup.exe** (Inno Setup) next to the ZIP: installs for the current user without administrator rights (same folder
   as the ZIP installer), Start-menu and optional desktop shortcut, `.wtpd` files open in the program, a normal

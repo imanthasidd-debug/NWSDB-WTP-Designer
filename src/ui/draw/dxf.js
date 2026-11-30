@@ -4,6 +4,7 @@
 // CENTER2, hidden lines HIDDEN2; a Sans Serif text style; dimensions exploded on layer DIM with filled arrowheads,
 // and an ST<scale> dimension style set current for further work. Solid fills are only used where they print
 // correctly in monochrome (concrete in plan, arrowheads).
+import { dimText } from './units.js';
 import {
   DxfWriter,
   HatchBoundaryPaths,
@@ -408,12 +409,15 @@ export function dxfDocument({ scale = 50, thMM = 125 } = {}) {
  * DXF of a drawing (items in metres, y up) → model space in millimetres. scale = intended plot scale 1:scale (sets
  * text height 3 mm on paper, linetype and dimension scale); extra(api) may add a sheet frame / title block.
  */
-export function drawingDXF(dw, { extra, scale = null } = {}) {
+export function drawingDXF(dw, { extra, scale = null, textMM = 3, minTextMM = 0 } = {}) {
   const M = 1000;
   const b = dw.bounds;
   const thM = dw.textH || Math.max(b.x1 - b.x0, b.y1 - b.y0) / 36; // metres, as in the screen drawing
   const sc = scale || Math.max(1, Math.round((thM * M) / 3)); // text ≈ 3 mm on paper
-  const th = scale ? 3 * scale : thM * M; // base text height, model mm
+  const th = scale ? textMM * scale : thM * M; // base text height, model mm
+  // smallest text on the printed sheet (DXF height ≈ 0.8 × the SVG font size, as for all text below)
+  const minH = scale ? minTextMM * 0.8 * scale : 0;
+  const tH = (k) => Math.max(minH, th * k * 0.8);
   const x = api0(dw, sc, th);
   const P = (v) => v * M;
   for (const it of dw.items) {
@@ -449,17 +453,10 @@ export function drawingDXF(dw, { extra, scale = null } = {}) {
         x.circle(P(it.cx), P(it.cy), P(it.r), layer);
         break;
       case 'text':
-        x.text(
-          P(it.x),
-          P(it.y),
-          th * (it.size || 1) * 0.8,
-          it.text,
-          it.bold && (it.size || 1) >= 1 ? 'TEXT TITLE' : 'TEXT',
-          {
-            align: it.anchor === 'middle' ? 1 : it.anchor === 'end' ? 2 : 0,
-            rot: it.rot || 0,
-          },
-        );
+        x.text(P(it.x), P(it.y), tH(it.size || 1), it.text, it.bold && (it.size || 1) >= 1 ? 'TEXT TITLE' : 'TEXT', {
+          align: it.anchor === 'middle' ? 1 : it.anchor === 'end' ? 2 : 0,
+          rot: it.rot || 0,
+        });
         break;
       case 'level':
         x.level(P(it.x), P(it.y), it.text, th);
@@ -471,7 +468,7 @@ export function drawingDXF(dw, { extra, scale = null } = {}) {
           P(it.x2),
           P(it.y2),
           P(it.off ?? 0.5),
-          it.text ?? String(Math.round(Math.hypot(it.x2 - it.x1, it.y2 - it.y1) * M)),
+          it.tpl || it.text ? dimText(it) : String(Math.round(Math.hypot(it.x2 - it.x1, it.y2 - it.y1) * M)),
           th,
         );
         break;

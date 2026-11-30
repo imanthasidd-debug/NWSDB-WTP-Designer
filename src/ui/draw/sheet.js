@@ -11,8 +11,11 @@ import { SETUP_DEFAULTS } from '../../engine/index.js';
 import { LOGO_BANNER, LOGO_BANNER_RATIO } from '../logo.js';
 import { drawingSVG } from './render.js';
 import { drawingDXF } from './dxf.js';
+import { boundsAt } from './units.js';
+import { designData } from './datatable.js';
 
 import { isTrial, trialLabel } from '../edition.js';
+import { drawingReport } from './check.js';
 export const A3 = { w: 420, h: 297 };
 const FR = { x0: 20, y0: 10, x1: 410, y1: 287 }; // frame (20 mm binding margin)
 const DA = { x0: 24, y0: 14, x1: 406, y1: 215 }; // drawing area
@@ -22,9 +25,9 @@ const TS = { x0: 20, y0: 257, x1: 410, y1: 287 }; // title strip (bottom of the 
 const CX = { logo: 20, title: 106, rev: 216, sig: 306, end: 410 };
 const REVC = [216, 225, 282, 296, 306]; // REV. | DESCRIPTION | DATE | SIGN.
 const SIGW = (CX.end - CX.sig) / 3;
-export const SCALES = [
-  5, 10, 20, 25, 50, 75, 100, 125, 150, 200, 250, 300, 400, 500, 750, 1000, 1250, 1500, 2000, 2500, 5000,
-];
+/** standard scales only (ISO 5455 series 1-2-5, with 1:25, 1:250 and 1:2500 common in civil drawings) */
+export const SCALES = [5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000, 10000, 20000, 50000];
+export const STANDARD_SCALES = SCALES;
 
 const CODES = [
   [/^Intake/i, '01'],
@@ -46,14 +49,41 @@ export const drawingCode = (t) =>
   t && typeof t === 'object' ? t.code || drawingCode(t.title) : CODES.find(([re]) => re.test(t || ''))?.[1] || '99';
 export const drawingNumber = (setup, t) => `NWSDB/${(setup?.code || 'WTP').replace(/\s+/g, '')}/D-${drawingCode(t)}`;
 
+/** text of the drawing on the printed sheet: base size 3.5 mm, never smaller than 2.5 mm */
+export const TEXT_MM = 3.5;
+export const MIN_TEXT_MM = 2.5;
+/**
+ * Scale and extent of a drawing on the A3 sheet: the smallest standard scale at which it fits, with its text
+ * measured at the printed size (the screen view's text is much larger relative to the drawing).
+ */
+export function sheetFit(dw) {
+  const at = (s) => {
+    const th = (TEXT_MM * s) / 1000,
+      minText = (MIN_TEXT_MM * s) / 1000;
+    const b = boundsAt(dw.items, th, minText);
+    const pad = Math.max(b.x1 - b.x0, b.y1 - b.y0) * 0.04;
+    const need = Math.max(
+      ((b.x1 - b.x0 + 2 * pad) * 1000) / (DA.x1 - DA.x0 - 8),
+      ((b.y1 - b.y0 + 2 * pad) * 1000) / (DA.y1 - DA.y0 - 24),
+    );
+    return { scale: s, bounds: b, th, minText, need };
+  };
+  for (const s of SCALES) {
+    const f = at(s);
+    if (f.need <= s) return f;
+  }
+  return at(Math.ceil(at(SCALES[SCALES.length - 1]).need / 1000) * 1000);
+}
 /** smallest standard scale at which the drawing fits the drawing area */
-export function chooseScale(dw) {
-  const b = dw.bounds;
-  const pad = Math.max(b.x1 - b.x0, b.y1 - b.y0) * 0.04;
-  const Wm = b.x1 - b.x0 + 2 * pad,
-    Hm = b.y1 - b.y0 + 2 * pad;
-  const need = Math.max((Wm * 1000) / (DA.x1 - DA.x0 - 8), (Hm * 1000) / (DA.y1 - DA.y0 - 24));
-  return SCALES.find((s) => s >= need) || Math.ceil(need / 1000) * 1000;
+export const chooseScale = (dw) => sheetFit(dw).scale;
+/** graphic scale bar under the drawing: about 60 mm of round metres */
+function scaleBar(scale) {
+  const target = (60 * scale) / 1000;
+  const step =
+    [0.1, 0.2, 0.25, 0.5, 1, 2, 2.5, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000].find((v) => v * 5 >= target) || 1000;
+  const segMm = (step * 1000) / scale;
+  const bx = DA.x0 + 6;
+  return { step, segMm, bx, by: DA.y1 - 7, x1: bx + 5 * segMm + 7 };
 }
 const esc = (s) =>
   String(s ?? '')
@@ -100,10 +130,14 @@ export function sheetMeta(project, extra = {}) {
     status: s.drawingStatus || 'Preliminary design',
     revDesc: s.revDesc || 'Issued for design review',
     revisions: (s.revisions || []).filter((x) => x && (x.rev || x.desc)),
+    grid: s.grid || 'SLD99',
+    benchmark: s.benchmark || '',
     sheet: 1,
     sheets: 1,
     ...extra,
   };
+  // a sheet "for construction" only when every drawing check passed and it was checked and approved
+  if (extra.results && /construction/i.test(meta.status)) meta.ifcBlocked = !drawingReport(extra.results, s).issuable;
   const posts = Array.isArray(s.tbPosts) && s.tbPosts.length ? s.tbPosts : DEFAULT_POSTS;
   meta.posts = DEFAULT_POSTS.map((d, i) => {
     const p = posts[i] || {};
@@ -119,8 +153,13 @@ const dmy = (iso) => {
   return m ? `${m[3]}-${m[2]}-${m[1]}` : String(iso || '');
 };
 
+const GRIDS = {
+  SLD99: 'Sri Lanka Grid 1999 (SLD99, EPSG:5235)',
+  Kandawala: 'Sri Lanka Grid, Kandawala datum (EPSG:5234)',
+};
+const datumNote = (meta) =>
+  `All dimensions are in millimetres and levels are in metres above MSL${meta.benchmark ? ` (benchmark: ${meta.benchmark})` : ' (benchmark to be fixed by survey)'} unless otherwise stated. Coordinates: ${GRIDS[meta.grid] || GRIDS.SLD99}.`;
 const NOTES = [
-  'All dimensions are in millimetres and levels are in metres above MSL unless otherwise stated.',
   'Hydraulic / process sizing to NWSDB Design Manuals D2 (1989) and D3 (2020); structural design, reinforcement and joint details by others.',
   'Water-retaining reinforced concrete (C25/30 min., BS EN 1992-3 / BS 8007), cover 40 mm, with water-bars at all construction joints.',
   'Indicative design drawing generated from the design calculations – verify on site before construction.',
@@ -138,7 +177,9 @@ const wrap = (s, n) => {
   return out;
 };
 /** font size that fits text into a width (Arial ≈ 0.55 em per character) */
-const fit = (s, w, max) => Math.max(1.3, Math.min(max, w / (Math.max(1, String(s).length) * 0.62)));
+const fit = (s, w, max) => Math.max(1.8, Math.min(max, w / (Math.max(1, String(s).length) * 0.62)));
+const fitW = (s, w, max) => Math.max(1.6, Math.min(max, w / (Math.max(1, String(s).length) * 0.6)));
+const DD = { x0: 206, x1: 293 }; // design data column of the notes band
 
 /**
  * Sheet layout in paper millimetres (y down): lines [x1, y1, x2, y2, weight mm, layer],
@@ -180,34 +221,57 @@ function sheetLayout(dw, meta, scale, isoNts) {
       text(FR.x1 + 2, cy, 2.6, 'ABCDEF'[j], { anchor: 'middle' });
     }
   }
-  // caption and scale under the drawing
+  // caption and scale under the drawing, beside the scale bar (never over it)
   const title = dw.title || 'Drawing';
-  text((DA.x0 + DA.x1) / 2, DA.y1 - 9, 4.4, `Drawing ${drawingCode(dw)}: ${title}`.slice(0, 120), {
+  const cap0 = scale && !isoNts ? scaleBar(scale).x1 + 4 : DA.x0 + 4,
+    cap1 = DA.x1 - 4,
+    capX = (cap0 + cap1) / 2;
+  const caption = `Drawing ${drawingCode(dw)}: ${title}`.slice(0, 120);
+  text(capX, DA.y1 - 9, Math.min(4.4, (cap1 - cap0) / (caption.length * 0.5)), caption, {
     anchor: 'middle',
     bold: true,
     serif: true,
     layer: 'TEXT TITLE',
   });
   text(
-    (DA.x0 + DA.x1) / 2,
+    capX,
     DA.y1 - 4,
     3,
     scale && !isoNts ? `SCALE 1:${scale} (A3)` : isoNts ? 'ISOMETRIC VIEW – NOT TO SCALE' : 'NOT TO SCALE',
     { anchor: 'middle' },
   );
-  // ---- notes and legend band
+  // ---- notes, design data and legend band
   line(FR.x0, NB.y0 - 2, FR.x1, NB.y0 - 2, 0.5, '0.50');
   line(296, NB.y0, 296, NB.y1, 0.25, '0.00');
+  const data = meta.results ? designData(meta.results, dw) : [];
+  if (data.length) {
+    // design data of the unit, from the design results
+    line(DD.x0 - 2, NB.y0, DD.x0 - 2, NB.y1, 0.25, '0.00');
+    text(DD.x0, NB.y0 + 3.6, 2.8, 'DESIGN DATA', { bold: true, underline: true });
+    data.forEach(([l, v], i) => {
+      const y = NB.y0 + 8 + i * 3.4;
+      text(DD.x0, y, 2.1, l);
+      text(DD.x1, y, fitW(v, 34, 2.1), v, { anchor: 'end', bold: true });
+    });
+  }
   text(NB.x0 + 1, NB.y0 + 3.6, 2.8, 'NOTES', { bold: true, underline: true });
   let ny0 = NB.y0 + 8;
-  NOTES.forEach((n, i) => {
-    wrap(n, 175).forEach((ln, k) => {
+  [datumNote(meta), ...NOTES].forEach((n, i) => {
+    wrap(n, data.length ? 138 : 175).forEach((ln, k) => {
       text(NB.x0 + 1 + (k ? 4 : 0), ny0, 2.2, `${k ? '' : `${i + 1}. `}${ln}`);
       ny0 += 3.1;
     });
     ny0 += 0.6;
   });
   text(300, NB.y0 + 3.6, 2.8, 'LEGEND', { bold: true, underline: true });
+  // calibration bar: printed at 100 % (actual size) it measures exactly 100 mm
+  {
+    const x0 = 300,
+      y = NB.y1 - 1.2;
+    line(x0, y, x0 + 100, y, 0.35, '0.50');
+    for (let k = 0; k <= 10; k++) line(x0 + 10 * k, y, x0 + 10 * k, y - (k % 5 ? 1 : 1.8), 0.18, '0.25');
+    text(x0 + 50, y - 2.4, 1.8, 'CHECK PRINT SCALE – THIS BAR IS 100 mm AT 100 % (ACTUAL SIZE)', { anchor: 'middle' });
+  }
   // ---- title strip
   const S = TS;
   line(S.x0, S.y0, S.x1, S.y0, 0.5, '0.50');
@@ -268,8 +332,14 @@ function sheetLayout(dw, meta, scale, isoNts) {
   if (view) text(tc, S.y0 + 18.6, fit(view, tw, 2.5), view, { anchor: 'middle' });
   const sc = scale && !isoNts ? `SCALE:- 1:${scale} (A3)` : 'SCALE:- NOT TO SCALE';
   text(tc, S.y0 + 23, 2.3, sc, { anchor: 'middle', underline: true });
-  text(CX.title + 2, S.y1 - 1.6, 1.8, String(meta.status || '').toUpperCase(), { bold: true, color: '#b3001b' });
-  text(CX.rev - 2, S.y1 - 1.6, 1.6, APP, { anchor: 'end', color: '#0b4a92' });
+  text(
+    CX.title + 2,
+    S.y1 - 1.6,
+    1.8,
+    meta.ifcBlocked ? 'NOT FOR CONSTRUCTION – DRAWING CHECKS OPEN' : String(meta.status || '').toUpperCase(),
+    { bold: true, color: '#b3001b' },
+  );
+  text(CX.rev - 2, S.y1 - 1.6, 1.8, APP, { anchor: 'end', color: '#0b4a92' });
   // logo + name: text for the DXF (the SVG shows the banner image)
   T.push([CX.logo, S.y0, 0, '', { logo: true }]);
   if (isTrial()) {
@@ -310,8 +380,10 @@ export function sheetSVG(dw, meta, { scale: forceScale, nts = false, inner } = {
         .replace(/style="max-width:[^"]*"/, ''),
     );
   } else {
-    const th = (3.0 * scale) / 1000; // 3 mm text on paper
-    const d2 = { ...dw, textH: th };
+    // text at its printed size (3.5 mm, at least 2.5 mm) and the extent that goes with it
+    const th = (TEXT_MM * scale) / 1000,
+      minText = (MIN_TEXT_MM * scale) / 1000;
+    const d2 = { ...dw, textH: th, minText, bounds: boundsAt(dw.items, th, minText) };
     const { svg, Wm, Hm } = drawingSVG(d2, {
       statik: true,
       idPrefix: 's' + drawingCode(dw).replace(/\W/g, '') + Math.random().toString(36).slice(2, 6),
@@ -340,11 +412,7 @@ export function sheetSVG(dw, meta, { scale: forceScale, nts = false, inner } = {
   }
   if (scale && !isoNts) {
     // graphic scale bar: about 60 mm long, in round metres
-    const target = (60 * scale) / 1000;
-    const step = [0.1, 0.2, 0.25, 0.5, 1, 2, 2.5, 5, 10, 20, 25, 50, 100].find((v) => v * 5 >= target) || 100;
-    const segMm = (step * 1000) / scale;
-    const bx = DA.x0 + 6,
-      by = DA.y1 - 7;
+    const { step, segMm, bx, by } = scaleBar(scale);
     for (let i = 0; i < 5; i++)
       out.push(
         `<rect x="${(bx + i * segMm).toFixed(2)}" y="${by}" width="${segMm.toFixed(2)}" height="1.6" fill="${i % 2 ? '#fff' : '#000'}" stroke="#000" stroke-width="0.25"/>`,
@@ -443,9 +511,10 @@ const NAME_TA = 'தேசிய நீர் வழங்கல் வடிக
  * model mm): sheet edge on NPRINT (does not plot), frame on 0.50, title-block grid on 0.25, text on TEXT.
  */
 export function sheetDXF(dw, meta) {
-  const scale = chooseScale(dw);
+  const fitR = sheetFit(dw);
+  const scale = fitR.scale;
   const isoNts = !!dw.nts;
-  const b = dw.bounds;
+  const b = fitR.bounds;
   const cxm = ((b.x0 + b.x1) / 2) * 1000,
     cym = ((b.y0 + b.y1) / 2) * 1000;
   const daCx = (DA.x0 + DA.x1) / 2,
@@ -454,6 +523,8 @@ export function sheetDXF(dw, meta) {
   const Y = (yp) => cym - (yp - daCy) * scale; // paper y down → model y up
   return drawingDXF(dw, {
     scale,
+    textMM: TEXT_MM,
+    minTextMM: MIN_TEXT_MM,
     extra: (x) => {
       const { lines, texts } = sheetLayout(dw, meta, scale, isoNts);
       // sheet edge (not plotted)
@@ -520,11 +591,7 @@ export function sheetDXF(dw, meta) {
       }
       // scale bar (5 segments) under the drawing
       if (scale && !isoNts) {
-        const target = (60 * scale) / 1000;
-        const step = [0.1, 0.2, 0.25, 0.5, 1, 2, 2.5, 5, 10, 20, 25, 50, 100].find((v) => v * 5 >= target) || 100;
-        const seg = (step * 1000) / scale,
-          bx = DA.x0 + 6,
-          by = DA.y1 - 7;
+        const { step, segMm: seg, bx, by } = scaleBar(scale);
         for (let i = 0; i < 5; i++) {
           const pts = [
             [X(bx + i * seg), Y(by)],

@@ -37,13 +37,15 @@ export const bbox = (items) => {
   }
   return { x0, y0, x1, y1 };
 };
-export const auto = (title, items, extra = {}) => {
+/**
+ * Extent of a drawing with its text at height th (model units): geometry plus the estimated text boxes, so labels
+ * are never clipped. minTh = smallest text height used (sheets: 2.5 mm on paper).
+ */
+export function boundsAt(items, th, minTh = 0) {
   const b = bbox(items);
-  const th = extra.textH || Math.max(b.x1 - b.x0, b.y1 - b.y0) / 36;
-  // extend bounds by estimated text extents so labels are never clipped
   for (const it of items) {
     if (it.t !== 'text' && it.t !== 'level') continue;
-    const hgt = th * (it.size || 1) * (it.t === 'level' ? 0.85 : 1);
+    const hgt = Math.max(minTh, th * (it.size || 1) * (it.t === 'level' ? 0.85 : 1));
     const w = String(it.text).length * hgt * 0.56 + (it.t === 'level' ? hgt * 1.6 : 0);
     if (it.rot) {
       if (Math.abs(Math.abs(it.rot) - 90) > 1) continue;
@@ -72,15 +74,80 @@ export const auto = (title, items, extra = {}) => {
     b.y1 = Math.max(b.y1, it.y + hgt);
     b.y0 = Math.min(b.y0, it.y - hgt * 0.3);
   }
-  return D(title, items, b, { textH: th, ...extra });
+  return b;
+}
+export const auto = (title, items, extra = {}) => {
+  const b0 = bbox(items);
+  const th = extra.textH || Math.max(b0.x1 - b0.x0, b0.y1 - b0.y0) / 36;
+  return D(title, items, boundsAt(items, th), { textH: th, ...extra });
 };
 export const R = (x, y, w, h, cls, extra = {}) => ({ t: 'rect', x, y, w, h, cls, ...extra });
 export const Ln = (x1, y1, x2, y2, cls = 'outline', extra = {}) => ({ t: 'line', x1, y1, x2, y2, cls, ...extra });
 export const T = (x, y, text, extra = {}) => ({ t: 'text', x, y, text, ...extra });
 /** dimension text: millimetres, whole numbers, no unit (NWSDB practice – "all dimensions in mm, levels in m") */
 export const mm = (v) => String(Math.round((+v || 0) * 1000));
-export const Dm = (x1, y1, x2, y2, off, text) => ({ t: 'dim', x1, y1, x2, y2, off, text });
-export const Lv = (x, y, text) => ({ t: 'level', x, y, text });
+/** level text: metres above MSL with two decimals, as in NWSDB drawings ("58.25 W.L", "I.L-60.80") */
+export const lvl = (v) => (Number.isFinite(+v) ? (+v).toFixed(2) : '');
+/** measured length of a dimension (model metres) */
+export const dimLength = (it) => Math.hypot(it.x2 - it.x1, it.y2 - it.y1);
+/**
+ * Dimension, associative: its value is measured from the two points, never typed. `text` may add words around the
+ * value with the placeholder {d} ("Ø {d} (internal)"); a text that already contains the measured value is turned
+ * into a template, so it stays right when the geometry changes. A text without the measured value is an override:
+ * it is kept but flagged (drawing check report).
+ */
+export const Dm = (x1, y1, x2, y2, off, text, extra = {}) => {
+  const d = mm(Math.hypot(x2 - x1, y2 - y1));
+  let tpl = text === undefined || text === null || text === '' ? '{d}' : String(text);
+  if (!tpl.includes('{d}')) {
+    const re = new RegExp(`(^|[^\\d.])${d}(?![\\d.])`);
+    if (re.test(tpl)) tpl = tpl.replace(re, `$1{d}`);
+  }
+  const it = { t: 'dim', x1, y1, x2, y2, off, tpl, ...extra };
+  if (!tpl.includes('{d}')) it.override = true;
+  it.text = dimText(it);
+  return it;
+};
+/** the text a dimension shows: its template filled with the measured length in mm */
+export const dimText = (it) => (it.tpl ? it.tpl.replace('{d}', mm(dimLength(it))) : String(it.text ?? ''));
+/**
+ * Level mark at drawn height y. `z` is the level in m MSL (default: the drawing is drawn in levels, z = y); the text
+ * is made from it, e.g. Lv(x, y, 'TWL', 23.3) → "TWL 23.30". Sections drawn from their own floor get their
+ * levels in m MSL through atDatum().
+ */
+export const Lv = (x, y, label = '', z = y, extra = {}) => ({
+  t: 'level',
+  x,
+  y,
+  z,
+  label,
+  text: label ? `${label} ${lvl(z)}` : lvl(z),
+  ...extra,
+});
+/**
+ * A section drawn from its own floor (y = 0) is tied to the hydraulic levels: the level mark named `anchor` (e.g.
+ * TWL) is given the hydraulic water level `wl`, and every other level of the drawing follows by its drawn height.
+ * The same water surface then reads the same on the section, the hydraulic profile and the plan. Without a
+ * hydraulic level the marks say what they are measured from.
+ */
+export function atDatum(dw, wl, anchor = /^T?WL/) {
+  if (!dw) return dw;
+  const lv = dw.items.filter((it) => it.t === 'level');
+  const a = lv.find((it) => anchor.test(it.label || ''));
+  if (!a) return dw;
+  if (!Number.isFinite(wl)) {
+    for (const it of lv) it.text = `${it.label} (floor +${lvl(it.y)})`;
+    dw.relative = true;
+    return dw;
+  }
+  const z0 = wl - a.y;
+  for (const it of lv) {
+    it.z = z0 + it.y;
+    it.text = it.label ? `${it.label} ${lvl(it.z)}` : lvl(it.z);
+  }
+  dw.datum = z0;
+  return dw;
+}
 
 // ---------------------------------------------------------------- Intake
 export function intakeSection(ik) {
@@ -114,9 +181,9 @@ export function intakeSection(ik) {
     [d.LWL, 'LWL'],
   ]) {
     it.push(Ln(rx0, lv, bank, lv, name === 'NWL' ? 'waterline' : 'dash'));
-    it.push(Lv(rx0 + 1 + (name === 'HFL' ? 6 : name === 'NWL' ? 3 : 0), lv, `${name} ${f2(lv)}`));
+    it.push(Lv(rx0 + 1 + (name === 'HFL' ? 6 : name === 'NWL' ? 3 : 0), lv, name));
   }
-  it.push({ t: 'text', x: rx0 + 1, y: d.bedLevel + 0.35, text: `River bed ${f2(d.bedLevel)}`, size: 0.8 });
+  it.push({ t: 'text', x: rx0 + 1, y: d.bedLevel + 0.35, text: `River bed ${lvl(d.bedLevel)}`, size: 0.8 });
   // well walls
   const xw = bank;
   const portLevels = [d.bedLevel + d.sill, Math.max(d.bedLevel + d.sill + d.portH + 0.6, d.NWL - d.portH)];
@@ -145,7 +212,7 @@ export function intakeSection(ik) {
   // water in well
   it.push(R(xw + t, floor, Dw, ik.wellLWL - floor, 'water'));
   it.push(Ln(xw + t, ik.wellLWL, xw + t + Dw, ik.wellLWL, 'waterline'));
-  it.push(Lv(xw + t + Dw * 0.55, ik.wellLWL, `Well LWL ${f2(ik.wellLWL)}`));
+  it.push(Lv(xw + t + Dw * 0.55, ik.wellLWL, 'Well LWL'));
   // pumps
   const nP = d.nDuty + (ik.pumps?.nStandby ?? d.nStandby ?? 1);
   for (let i = 0; i < nP; i++) {
@@ -188,8 +255,8 @@ export function intakeSection(ik) {
     cls: 'soil',
   });
   // levels & dims
-  it.push(Lv(xw + Dw + 2 * t + 1, deck + 0.35, `Deck ${f2(deck + 0.35)}`));
-  it.push(Lv(xw + t + 0.2, floor, `Sump floor ${f2(floor)}`));
+  it.push(Lv(xw + Dw + 2 * t + 1, deck + 0.35, 'Deck'));
+  it.push(Lv(xw + t + 0.2, floor, 'Sump floor'));
   it.push(Dm(xw + t, floor - 0.8, xw + t + Dw, floor - 0.8, -1.2, `Ø ${mm(Dw)} (internal)`));
   it.push(Dm(xw + Dw + 2 * t + 0.3, floor, xw + Dw + 2 * t + 0.3, deck + 0.35, -1.6, `${mm(deck + 0.35 - floor)}`));
   return auto('Intake well – section', it, { scaleNote: 'levels in m MSL' });
@@ -475,7 +542,7 @@ export function sedPlan(sd) {
     N = Math.min(sd.N, 4);
   for (let k = 0; k < N; k++) {
     const y0 = k * (W + t);
-    it.push(R(0, y0, L, W, 'water'));
+    it.push(R(0, y0, L, W, 'water', { q: 'sed.tank' })); // q: checked against the design (drawing check)
     it.push(R(-1.5, y0, 1.5, W, 'concreteSolid', { op: 0.6 }));
     it.push(Ln(1.5, y0 + 0.2, 1.5, y0 + W - 0.2, 'dash'));
     // launders
@@ -614,7 +681,7 @@ export function sedSection(sd) {
       { anchor: 'middle', size: 0.8 },
     ),
   );
-  it.push(Lv(L * 0.3, H, `WL ${f2(H)} (rel.)`));
+  it.push(Lv(L * 0.3, H, 'TWL'), Lv(L * 0.62, -sl, 'Floor'));
   it.push(Dm(L + t, -sl, L + t, H, -1.0, `${mm(H + sl)}`), Dm(0, -sl - t - 1.0, L, -sl - t - 1.0, -0.9, `${mm(L)}`));
   it.push(
     T(
@@ -636,7 +703,7 @@ export function filterPlan(fi) {
     const n = Math.min(fi.N, 6);
     for (let k = 0; k < n; k++) {
       const x0 = k * (fi.B + t);
-      it.push(R(x0, 0, fi.B, fi.Lb, 'sand'));
+      it.push(R(x0, 0, fi.B, fi.Lb, 'sand', { q: 'filt.ssf' }));
       it.push(
         T(x0 + fi.B / 2, fi.Lb / 2, k === n - 1 ? 'Standby' : `Bed ${k + 1}`, {
           anchor: 'middle',
@@ -655,7 +722,7 @@ export function filterPlan(fi) {
   const beds = fi.beds;
   const xs = beds === 2 ? [0, B + gw] : [0];
   for (const x0 of xs) {
-    it.push(R(x0, 0, B, Lb, 'sand'));
+    it.push(R(x0, 0, B, Lb, 'sand', { q: 'filt.bed' }));
     const sp = Lb / fi.nTr;
     for (let k = 0; k < fi.nTr; k++)
       it.push(R(x0 + 0.15, sp * (k + 0.5) - fi.inputs.troughWidth / 2, B - 0.3, fi.inputs.troughWidth, 'equipFill'));
@@ -729,8 +796,8 @@ export function filterSection(fi, hyd) {
   it.push(R(W * 0.35, lip - fi.trDepth, W * 0.3, fi.trDepth, 'equipFill'));
   it.push(Ln(0, y + (fi.Le - fi.Ltot), W, y + (fi.Le - fi.Ltot), 'dash'));
   it.push(T(W + 0.5, y + (fi.Le - fi.Ltot), `Expanded bed (+${fmt(fi.expPct, 0)} %)`, { size: 0.7 }));
-  it.push(Lv(W * 0.1, wtop, `Max WL ${f2(wtop)}`));
-  if (hyd?.crest) it.push(Lv(W * 0.1, hyd.crest, `Outlet weir ${f2(hyd.crest)}`));
+  it.push(Lv(W * 0.1, wtop, 'Max WL'));
+  if (hyd?.crest) it.push(Lv(W * 0.1, hyd.crest, 'Outlet weir'));
   it.push(T(W + 0.5, base + ud / 2, `Underdrain ${fmt(ud * 1000, 0)} mm`, { size: 0.75 }));
   it.push(T(W + 0.5, base + ud + gr / 2, `Graded gravel ${fmt(gr * 1000, 0)} mm`, { size: 0.75 }));
   it.push(
@@ -757,7 +824,7 @@ export function contactPlan(dis) {
     t = 0.2;
   for (let k = 0; k < n; k++) {
     const y0 = k * (w + t);
-    it.push(R(0, y0, L, w, 'water'));
+    it.push(R(0, y0, L, w, 'water', { q: 'ct.pass' }));
     if (k < n - 1) it.push(R(k % 2 === 0 ? 0 : 1.2, y0 + w, L - 1.2, t, 'concrete'));
     it.push(
       Ln(k % 2 === 0 ? 0.6 : L - 0.6, y0 + w / 2, k % 2 === 0 ? L - 0.6 : 0.6, y0 + w / 2, 'waterline', {
@@ -792,7 +859,7 @@ export function cwrPlan(st) {
     t = 0.3;
   for (let k = 0; k < n; k++) {
     const x0 = k * (L + t);
-    it.push(R(x0, 0, L, W, 'water'));
+    it.push(R(x0, 0, L, W, 'water', { q: 'cwr.comp' }));
     for (let j = 1; j < 4; j++) it.push(R(x0 + (L * j) / 4 - 0.1, j % 2 ? 0 : 1.5, 0.2, W - 1.5, 'concrete'));
     it.push(
       T(x0 + L / 2, W + 1.2, `Compartment ${k + 1}: ${fmt(st.Vc, 0)} m³`, { anchor: 'middle', size: 0.9, bold: true }),
@@ -851,7 +918,7 @@ export function hydraulicProfile(hyd) {
   );
   // ground
   it.push(Ln(-2, Y(hyd.GL), xspan + 2, Y(hyd.GL), 'ground'));
-  it.push(T(xspan + 2.3, Y(hyd.GL), `GL ${f2(hyd.GL)}`, { size: 0.75, color: 'var(--dw-ground)' }));
+  it.push(T(xspan + 2.3, Y(hyd.GL), `GL ${lvl(hyd.GL)}`, { size: 0.75, color: 'var(--dw-ground)' }));
   const hgl = [];
   // label placement: tanks and water-level tags are obstacles; each unit name takes the lowest free row above its tank
   const obst = [];
@@ -860,7 +927,7 @@ export function hydraulicProfile(hyd) {
     obst.push({ x0: u.x0 - 0.3, x1: u.x1 + 0.3, y0: Y(u.bottom), y1: Y(u.top) });
     obst.push({
       x0: u.x0 + 0.6 - 0.6 * thEst,
-      x1: u.x0 + 0.6 + lvW(f2(u.wl)),
+      x1: u.x0 + 0.6 + lvW(lvl(u.wl)),
       y0: Y(u.wl) - 0.45 * thEst,
       y1: Y(u.wl) + 0.95 * thEst,
     });
@@ -904,10 +971,10 @@ export function hydraulicProfile(hyd) {
     const tagTop = Y(u.wl) + 0.95 * thEst;
     const lx = lb.cx;
     const fromY =
-      lx > u.x0 + 0.6 - 0.6 * thEst && lx < u.x0 + 0.6 + lvW(f2(u.wl)) ? Math.max(Y(u.top), tagTop) : Y(u.top);
+      lx > u.x0 + 0.6 - 0.6 * thEst && lx < u.x0 + 0.6 + lvW(lvl(u.wl)) ? Math.max(Y(u.top), tagTop) : Y(u.top);
     if (lb.y - 0.3 * lh - fromY > 0.35 * thEst) it.push(Ln(lx, fromY, lx, lb.y - 0.3 * lh, 'thin'));
     it.push(T(lx, lb.y, u.name, { anchor: 'middle', size: 0.7, bold: true }));
-    it.push(Lv(u.x0 + 0.6, Y(u.wl), f2(u.wl)));
+    it.push(Lv(u.x0 + 0.6, Y(u.wl), '', u.wl, { unit: u.key }));
   });
   it.push({ t: 'poly', pts: hgl, closed: false, cls: 'hgl' });
   it.push(
@@ -918,7 +985,8 @@ export function hydraulicProfile(hyd) {
       { anchor: 'middle', size: 0.8 },
     ),
   );
-  return auto('Hydraulic profile', it, { scaleNote: `V.E. ×${fmt(VE, 1)}` });
+  // levels are drawn at y = (z − zmin) × VE: the check report verifies every mark against this
+  return auto('Hydraulic profile', it, { scaleNote: `V.E. ×${fmt(VE, 1)}`, levelMap: { z0: zmin, k: VE } });
 }
 
 // ---------------------------------------------------------------- Site layout

@@ -1,5 +1,6 @@
 // Engineering drawing primitives (metres, y-up) → interactive SVG, static SVG string, and AutoCAD DXF (R12).
 import { fmt } from '../../core/util.js';
+import { dimText } from './units.js';
 
 const S = 100; // svg units per metre
 
@@ -116,6 +117,8 @@ export function drawingSVG(dw, { statik = false, width = null, idPrefix = 'd' } 
   const Y = (y) => ((y1 - y) * S).toFixed(1);
   const L = (v) => (v * S).toFixed(1);
   const th = (dw.textH || Math.max(Wm, Hm) / 36) * S;
+  const minT = (dw.minText || 0) * S; // smallest text (sheets: 2.5 mm on paper)
+  const sz = (k) => Math.max(minT, th * k);
   const ps = (Math.max(Wm, Hm) * S) / 90; // pattern size
   const id = (n) => `${idPrefix}-${n}`;
   // statik (print / PDF) output draws hatching as clipped vector lines: SVG patterns are rasterised by PDF printers
@@ -165,7 +168,7 @@ export function drawingSVG(dw, { statik = false, width = null, idPrefix = 'd' } 
       if (it.group) out.push(`<g class="${it.drag ? 'drag' : ''}" data-key="${it.group}">`);
       curGroup = it.group || null;
     }
-    const ts = th * (it.size || 1);
+    const ts = sz(it.size || 1);
     switch (it.t) {
       case 'rect': {
         const geo = `x="${X(it.x)}" y="${Y(it.y + it.h)}" width="${L(it.w)}" height="${L(it.h)}" ${it.rx ? `rx="${L(it.rx)}"` : ''}`;
@@ -226,7 +229,7 @@ export function drawingSVG(dw, { statik = false, width = null, idPrefix = 'd' } 
           `<path d="M${xx - s},${yy - s * 1.2} L${xx + s},${yy - s * 1.2} L${xx},${yy} Z" fill="var(--dw-paper)" stroke="var(--dw-dimc)" stroke-width="1" vector-effect="non-scaling-stroke"/><path d="M${xx - s * 0.6},${yy + s * 0.35}H${xx + s * 0.6}M${xx - s * 0.3},${yy + s * 0.7}H${xx + s * 0.3}" stroke="var(--dw-dimc)" stroke-width="0.8" vector-effect="non-scaling-stroke"/>`,
         );
         out.push(
-          `<text x="${xx + s * 1.6}" y="${yy - s * 0.4}" font-size="${(th * 0.8).toFixed(1)}" fill="var(--dw-dimc)" font-family="Calibri, Segoe UI, Arial, sans-serif" font-weight="600">${escx(it.text)}</text>`,
+          `<text x="${xx + s * 1.6}" y="${yy - s * 0.4}" font-size="${sz(0.8).toFixed(1)}" fill="var(--dw-dimc)" font-family="Calibri, Segoe UI, Arial, sans-serif" font-weight="600">${escx(it.text)}</text>`,
         );
         break;
       }
@@ -256,9 +259,9 @@ export function drawingSVG(dw, { statik = false, width = null, idPrefix = 'd' } 
         if (ang < -90) ang += 180;
         const mx = (ax + bx) / 2 + ((nx * th) / S) * 0.35 * Math.sign(o || 1),
           my = (ay + by) / 2 + ((ny * th) / S) * 0.35 * Math.sign(o || 1);
-        const txt = it.text ?? fmt(len, 2);
+        const txt = it.tpl || it.text ? dimText(it) : fmt(len, 2); // measured from the geometry
         out.push(
-          `<text x="${X(mx)}" y="${Y(my)}" font-size="${(th * 0.8).toFixed(1)}" text-anchor="middle" fill="var(--dw-dimc)" font-family="Calibri, Segoe UI, Arial, sans-serif" transform="rotate(${-ang} ${X(mx)} ${Y(my)})" dy="${o >= 0 ? -th * 0.15 : th * 0.75}">${escx(txt)}</text>`,
+          `<text x="${X(mx)}" y="${Y(my)}" font-size="${sz(0.8).toFixed(1)}" text-anchor="middle" fill="var(--dw-dimc)" font-family="Calibri, Segoe UI, Arial, sans-serif" transform="rotate(${-ang} ${X(mx)} ${Y(my)})" dy="${o >= 0 ? -th * 0.15 : th * 0.75}">${escx(txt)}</text>`,
         );
         break;
       }

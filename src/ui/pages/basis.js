@@ -102,6 +102,23 @@ export const setup = {
         ['As built', 'As built'],
       ],
     },
+    {
+      k: 'grid',
+      l: 'Coordinate system',
+      t: 'sel',
+      o: [
+        ['SLD99', 'Sri Lanka Grid 1999 (SLD99, EPSG:5235)'],
+        ['Kandawala', 'Sri Lanka Grid – Kandawala (EPSG:5234)'],
+      ],
+      note: 'Stated on every drawing. Use one grid for the whole drawing set.',
+    },
+    {
+      k: 'benchmark',
+      l: 'Level benchmark',
+      t: 'text',
+      ph: 'e.g. BM-1 on the intake road culvert, 21.350',
+      note: 'The survey benchmark the levels refer to (m above MSL) – stated in the drawing notes.',
+    },
     { k: 'revision', l: 'Current revision', t: 'text' },
     { k: 'revDesc', l: 'Description of this revision', t: 'text' },
     {

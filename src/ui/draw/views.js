@@ -5,7 +5,7 @@ import { Scene } from './iso.js';
 import * as U from './units.js';
 import { chemHousePlan, chlorPlan, rebarDetail, siteLevelsPlan } from './extra.js';
 import { aerator3D, beds3D, chemHouse3D, chlor3D, pumpHouse3D, rapidMix3D, thickener3D } from './views3d.js';
-import { Dm, Ln, Lv, R, T, auto, mm } from './units.js';
+import { Dm, Ln, Lv, R, T, atDatum, auto, mm } from './units.js';
 
 const f2 = (v) => fmt(v, 2),
   f1 = (v) => fmt(v, 1),
@@ -116,7 +116,7 @@ export function compose(title, parts, extra = {}) {
       ),
     );
   });
-  return auto(title, items, { textH: th, ...extra });
+  return auto(title, items, { textH: th, composite: true, ...extra });
 }
 
 // ================================================================== INTAKE
@@ -439,7 +439,7 @@ export function flocSection(fl) {
       x += t;
     }
   });
-  it.push(Lv(Lt * 0.04 + 0.3, H, `WL +${f2(H)}`));
+  it.push(Lv(Lt * 0.04 + 0.3, H, 'WL'));
   it.push(Dm(0, -t, Lt, -t, -0.9, `${mm(Lt)}`), Dm(Lt + t, 0, Lt + t, H, -0.8, `${mm(H)}`));
   return auto(`${fl.type === 'paddle' ? 'Paddle' : 'Horizontal baffled'} flocculator – longitudinal section A–A`, it);
 }
@@ -611,7 +611,7 @@ export function sedCross(sd) {
     T(W / 2, H + fb + 1.3, `${sd.nL} V-notch launders per tank`, { anchor: 'middle', size: 0.75 }),
     T(W / 2, -sl + 0.55, 'Scraper flights', { anchor: 'middle', size: 0.7 }),
   );
-  it.push(Lv(W * 0.3, H, `WL +${f2(H)}`));
+  it.push(Lv(W * 0.3, H, 'TWL'));
   it.push(
     Dm(0, -sl - t, W, -sl - t, -0.9, `W = ${mm(W)}`),
     Dm(Wt + t, -sl, Wt + t, H, -0.9, `${mm(H + sl)}`),
@@ -689,7 +689,7 @@ export function clarifierSection(sd) {
     Ln(1, -slope - 0.8, r + 3, -slope - 0.8, 'equip', { arrow: true }),
     T(r + 0.6, -slope - 0.45, 'Sludge draw-off', { size: 0.7 }),
   );
-  it.push(Lv(-r * 0.6, H, `WL +${f2(H)}`));
+  it.push(Lv(-r * 0.6, H, 'TWL'));
   it.push(
     Dm(-r, -slope - 1 - t, r, -slope - 1 - t, -1.2, `Ø ${mm(sd.D)}`),
     Dm(r + t, 0, r + t, H, -0.9, `SWD ${mm(H)}`),
@@ -858,7 +858,7 @@ export function dafSection(sd) {
       size: 0.7,
     }),
   );
-  it.push(Lv(L * 0.55, H, `WL +${f2(H)}`));
+  it.push(Lv(L * 0.55, H, 'TWL'));
   it.push(Dm(0, -t, Lc, -t, -0.6, mm(Lc)), Dm(Lc, -t, L, -t, -0.6, `${mm(L - Lc)}`), Dm(-t, 0, -t, H, 0.8, `${mm(H)}`));
   return auto('Dissolved air flotation – longitudinal section A–A', it);
 }
@@ -1083,7 +1083,7 @@ export function filterLong(fi, hyd) {
     );
   });
   it.push(T(gx + gw / 2, top + 0.75, 'Pipe gallery / operating floor', { anchor: 'middle', size: 0.75, bold: true }));
-  it.push(Lv(Lb * 0.06, wtop, `Max WL ${f2(wtop)}`), Lv(Lb * 0.55, zSand, `Media ${f2(zSand)}`));
+  it.push(Lv(Lb * 0.06, wtop, 'Max WL'), Lv(Lb * 0.55, zSand, 'Media'));
   it.push(
     T(-t - 0.25, base + ud / 2, 'Underdrain', { anchor: 'end', size: 0.7 }),
     T(-t - 0.25, base + ud + gr / 2, 'Gravel', { anchor: 'end', size: 0.7 }),
@@ -1219,7 +1219,7 @@ export function ssfSection(fi, hyd) {
     T(B + t + 0.2, base + ud + grv / 2, 'Graded gravel 0.30 m', { size: 0.75 }),
     T(B + t + 0.2, base + ud / 2 - 0.05, 'Underdrains', { size: 0.75 }),
   );
-  it.push(Lv(B * 0.1, wl, `WL ${f2(wl)}`), Lv(B * 0.55, zS, `Sand ${f2(zS)}`));
+  it.push(Lv(B * 0.1, wl, 'WL'), Lv(B * 0.55, zS, 'Sand'));
   it.push(Dm(0, base - t, B, base - t, -0.8, `${mm(B)}`), Dm(-t, base, -t, top, 0.9, `${mm(top - base)}`));
   return auto('Slow sand filter – cross-section A–A (one bed)', it, { scaleNote: 'levels in m MSL' });
 }
@@ -1301,7 +1301,7 @@ export function contactSection(dis) {
     R(-0.3, 0, 0.3, dep + fb, 'concrete'),
     R(Wt, 0, 0.3, dep + fb, 'concrete'),
   );
-  it.push(Lv(w * 0.1, dep, `WL +${f2(dep)}`));
+  it.push(Lv(w * 0.1, dep, 'TWL'), Lv(w * 0.55, 0, 'Floor'));
   it.push(
     T(Wt / 2, dep + fb + 0.5, '⊙ flow towards viewer · ⊗ flow away (serpentine passes)', {
       anchor: 'middle',
@@ -1340,7 +1340,7 @@ export function contactLong(dis) {
     T(L - 0.9, dep + fb + 0.4, 'Outlet weir → CWR', { anchor: 'end', size: 0.72 }),
   );
   it.push(Ln(1.5, dep / 2, L - 2, dep / 2, 'waterline', { arrow: true }));
-  it.push(Lv(L * 0.3, dep, `WL +${f2(dep)}`));
+  it.push(Lv(L * 0.3, dep, 'TWL'), Lv(L * 0.62, 0, 'Floor'));
   it.push(Dm(0, -0.3, L, -0.3, -0.8, `${mm(L)}`), Dm(L + 0.3, 0, L + 0.3, dep, -0.8, `${mm(dep)}`));
   return auto('Chlorine contact tank – longitudinal section A–A (one pass)', it);
 }
@@ -1369,9 +1369,10 @@ export function cwrSection(st, hyd) {
     dep = st.depth,
     t = 0.3,
     fb = st.inputs.cwrFreeboard ?? 0.5;
+  // levels from the hydraulic calculation: TWL − depth = LWL, floor 0.3 m below LWL (storage.js, hydraulics.js)
   const twl = hyd?.cwrTWL ?? dep,
-    floor = twl - dep,
-    lwl = floor + 0.3,
+    lwl = hyd?.cwrLWL ?? twl - dep,
+    floor = lwl - 0.3,
     GL = hyd?.GL ?? twl - 0.5,
     roof = twl + fb;
   const Lt = n * L + (n - 1) * t;
@@ -1427,14 +1428,15 @@ export function cwrSection(st, hyd) {
     T(Lt + t + 0.6, roof + 0.5 + th * 0.8, 'Overflow', { size: 0.9 }),
   );
   it.push(
-    Lv(L * 0.7, twl, `TWL ${f2(twl)}`),
-    Lv(L * 0.35, lwl, `LWL ${f2(lwl)}`),
-    Lv(-t - 5.5, GL, `GL ${f2(GL)}`),
-    Lv(n > 1 ? L + t + L * 0.35 : L * 0.75, floor, `Floor ${f2(floor)}`),
+    Lv(L * 0.7, twl, 'TWL'),
+    Lv(L * 0.35, lwl, 'LWL'),
+    Lv(-t - 5.5, GL, 'GL'),
+    Lv(n > 1 ? L + t + L * 0.35 : L * 0.75, floor, 'Floor'),
   );
   it.push(
     Dm(0, floor - t - 1.2, L, floor - t - 1.2, -th * 1.2, `${mm(L)}`),
-    Dm(n > 1 ? L + t + L * 0.75 : L * 0.9, floor, n > 1 ? L + t + L * 0.75 : L * 0.9, twl, 0.01, `${mm(dep)}`),
+    // storage depth LWL → TWL (the design depth); the 300 dead water below LWL shows by the LWL and floor levels
+    Dm(n > 1 ? L + t + L * 0.75 : L * 0.9, lwl, n > 1 ? L + t + L * 0.75 : L * 0.9, twl, 0.01),
   );
   return auto(`Clear water reservoir – longitudinal section A–A (${n} compartments, ${f0(st.V)} m³)`, it, {
     scaleNote: 'levels in m MSL',
@@ -1449,7 +1451,7 @@ export function cwrCross(st, hyd) {
     t = 0.3,
     fb = st.inputs.cwrFreeboard ?? 0.5;
   const twl = hyd?.cwrTWL ?? dep,
-    floor = twl - dep,
+    floor = (hyd?.cwrLWL ?? twl - dep) - 0.3,
     GL = hyd?.GL ?? twl - 0.5,
     roof = twl + fb;
   it.push(
@@ -1475,7 +1477,7 @@ export function cwrCross(st, hyd) {
   );
   const nc = Math.max(1, Math.round(W / 5) - 1);
   for (let j = 1; j <= nc; j++) it.push(Ln((W * j) / (nc + 1), floor, (W * j) / (nc + 1), roof, 'center'));
-  it.push(Lv(W * 0.75, twl, `TWL ${f2(twl)}`), Lv(-t - 4.5, GL, `GL ${f2(GL)}`));
+  it.push(Lv(W * 0.75, twl, 'TWL'), Lv(-t - 4.5, GL, 'GL'));
   it.push(Dm(0, floor - t, W, floor - t, -1.2, `${mm(W)}`), Dm(W + t, floor, W + t, roof, -5.5, `${mm(roof - floor)}`));
   return auto('Clear water reservoir – cross-section B–B', it, { scaleNote: 'levels in m MSL' });
 }
@@ -1645,7 +1647,7 @@ export function thickenerSection(sl) {
     T(r + t + 0.5, H + 0.15, 'Supernatant → recovery', { size: 0.72 }),
   );
   it.push(T(-r * 0.5, 2.6, 'Picket-fence scraper', { anchor: 'middle', size: 0.72 }));
-  it.push(Lv(-r * 0.6, H, `WL +${f2(H)}`));
+  it.push(Lv(-r * 0.6, H, 'TWL'));
   it.push(Dm(-r, -hop - t, r, -hop - t, -1.8, `Ø ${mm(th.D)}`), Dm(-r - t, 0, -r - t, H, 0.9, `SWD ${mm(H)}`));
   return auto(`Gravity sludge thickener – section A–A (${th.n} unit${th.n > 1 ? 's' : ''})`, it);
 }
@@ -1890,6 +1892,8 @@ const V = (id, label, dw) => (dw ? { id, label, dw } : null);
  */
 export function drawingGroups(r) {
   const g = [];
+  // hydraulic levels of a unit (hydraulic profile): sections drawn from their own floor take their levels from here
+  const hu = (key) => r.hyd?.units?.find((u) => u.key === key);
   const add = (key, title, page, views) => {
     const vs = views.filter(Boolean);
     if (vs.length) g.push({ key, title, page, views: vs });
@@ -1950,7 +1954,7 @@ export function drawingGroups(r) {
     const fl = r.floc,
       vb = fl.type === 'vbaffle';
     const p = vb ? flocPlanV(fl) : U.flocDrawing(fl),
-      s = vb ? U.flocDrawing(fl) : flocSection(fl),
+      s = vb ? U.flocDrawing(fl) : atDatum(flocSection(fl), hu('floc')?.wlOut ?? hu('floc')?.wl),
       c = flocCross(fl);
     add('floc', 'Flocculator', 'floc', [
       V('plan', 'Plan', p),
@@ -1971,7 +1975,7 @@ export function drawingGroups(r) {
   if (r.sed?.enabled && r.sed.type === 'daf') {
     const sd = r.sed,
       p = dafPlan(sd),
-      a = dafSection(sd);
+      a = atDatum(dafSection(sd), hu('sed')?.wl);
     add('sed', 'Dissolved air flotation', 'sed', [
       V('plan', 'Plan', p),
       V('secA', 'Section A–A', a),
@@ -2005,8 +2009,8 @@ export function drawingGroups(r) {
   } else if (r.sed?.enabled) {
     const sd = r.sed,
       p = U.sedPlan(sd),
-      s = sd.type === 'circ' ? clarifierSection(sd) : U.sedSection(sd),
-      c = sedCross(sd);
+      s = atDatum(sd.type === 'circ' ? clarifierSection(sd) : U.sedSection(sd), hu('sed')?.wl),
+      c = atDatum(sedCross(sd), hu('sed')?.wl);
     add('sed', sd.type === 'circ' ? 'Circular clarifiers' : 'Sedimentation tanks', 'sed', [
       V('plan', 'Plan', p),
       V('secA', 'Section A–A', s),
@@ -2049,8 +2053,8 @@ export function drawingGroups(r) {
   }
   if (r.dis?.footprint) {
     const p = U.contactPlan(r.dis),
-      a = contactLong(r.dis),
-      b = contactSection(r.dis);
+      a = atDatum(contactLong(r.dis), hu('ct')?.wl),
+      b = atDatum(contactSection(r.dis), hu('ct')?.wl);
     add('ct', 'Chlorine contact tank', 'dis', [
       V('plan', 'Plan', p),
       V('secA', 'Section A–A', a),
@@ -2095,7 +2099,7 @@ export function drawingGroups(r) {
   if (r.sludge) {
     const sl = r.sludge,
       tp = thickenerPlan(sl),
-      ts = thickenerSection(sl);
+      ts = atDatum(thickenerSection(sl)); // not on the hydraulic profile: levels stated from its floor
     add('thick', 'Sludge thickener', 'sludge', [
       V('plan', 'Plan', tp),
       V('secA', 'Section A–A', ts),
@@ -2144,6 +2148,7 @@ export function drawingGroups(r) {
       v.dw.code = `${grp.no}-${k + 1}`;
       v.dw.group = grp.title;
       v.dw.view = v.label;
+      v.dw.unit = grp.key; // design-data table and checks of the sheet
     });
   });
   return g;

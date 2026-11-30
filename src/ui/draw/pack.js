@@ -17,14 +17,14 @@ export function packSheets(r, project, { filter } = {}) {
     {
       title: 'Process flow diagram',
       number: drawingNumber(project.inputs.setup, 'Process flow diagram'),
-      svg: sheetSVG({ title: 'Process flow diagram' }, sheetMeta(project, { sheet: 1, sheets: N }), {
+      svg: sheetSVG({ title: 'Process flow diagram' }, sheetMeta(project, { sheet: 1, sheets: N, results: r }), {
         nts: true,
         inner: pf,
       }).svg,
     },
   ];
   list.forEach((dw, i) => {
-    const meta = sheetMeta(project, { sheet: i + 2, sheets: N });
+    const meta = sheetMeta(project, { sheet: i + 2, sheets: N, results: r });
     const s = sheetSVG(dw, meta);
     out.push({
       title: dw.title,

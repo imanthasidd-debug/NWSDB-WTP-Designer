@@ -379,7 +379,7 @@ export function siteLevelsPlan(r) {
       { anchor: 'end', size: 0.6, color: 'var(--dw-water-line)' },
     ),
   );
-  it.push(Lv(W * 0.03 + 4, H - o - th * 2.2, `Finished ground ${f2(GL)}`));
-  if (lay.inputs.floodLevel) it.push(Lv(W * 0.03 + 4, H - o - th * 4.4, `Flood level ${f2(lay.inputs.floodLevel)}`));
+  it.push(Lv(W * 0.03 + 4, H - o - th * 2.2, 'Finished ground', GL));
+  if (lay.inputs.floodLevel) it.push(Lv(W * 0.03 + 4, H - o - th * 4.4, 'Flood level', lay.inputs.floodLevel));
   return auto('Site levels and drainage – plan', it, { textH: th });
 }

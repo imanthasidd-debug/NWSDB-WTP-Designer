@@ -297,7 +297,7 @@ export function drawingCard(views, { height = 380, title, key } = {}) {
   if (!list.length) return null;
   const sk = key || title || list[0].dw.title;
   const box = h('div');
-  const meta = () => sheetMeta(store.project);
+  const meta = () => sheetMeta(store.project, { results: store.results });
   let cur = list.find((v) => v.id === VIEW_STATE.get(sk)) || list[0];
   const num = (dw) => drawingNumber(store.project?.inputs?.setup, dw).replace(/\//g, '-');
   const base = (dw) => num(dw) + '-' + slug(dw.title);
@@ -325,7 +325,11 @@ export function drawingCard(views, { height = 380, title, key } = {}) {
     busy('Preparing the A3 sheets…', () =>
       exportSheetsPDF(
         sheetsHTML(
-          list.map((v, i) => sheetSVG(v.dw, sheetMeta(store.project, { sheet: i + 1, sheets: list.length })).svg),
+          list.map(
+            (v, i) =>
+              sheetSVG(v.dw, sheetMeta(store.project, { sheet: i + 1, sheets: list.length, results: store.results }))
+                .svg,
+          ),
           title || cur.dw.title,
         ),
         num(list[0].dw).replace(/-\d+$/, '') + '-' + slug(title || 'drawings') + '-all-views.pdf',

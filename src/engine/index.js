@@ -51,6 +51,8 @@ export const SETUP_DEFAULTS = {
   revision: 'A',
   drawnBy: '',
   drawingStatus: 'Preliminary design', // shown in the drawing title block
+  grid: 'SLD99', // coordinate system stated on the drawings: SLD99 (EPSG:5235) or Kandawala (EPSG:5234)
+  benchmark: '', // survey benchmark the levels refer to, e.g. 'BM-1 on intake road culvert, 21.350'
   revDesc: 'Issued for design review',
   revisions: [], // earlier revisions [{rev, date, desc}] listed in the title block
   // signature boxes of the drawing title block – the posts of the NWSDB sample drawing; {R} = province code

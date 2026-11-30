@@ -93,6 +93,15 @@ jobs:
         run: npm install --no-save playwright@1.65.1
       - name: Worker, autosave, crash recovery, backups, log, diagnostics
         run: xvfb-run -a node test/electron-desktop.test.cjs "$RUNNER_TEMP/desktop"
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: PDF export at true scale (A3 pages, 100 mm calibration bar)
+        run: |
+          pip install pdfplumber
+          mkdir -p "$RUNNER_TEMP/pdf"
+          xvfb-run -a node test/electron.test.cjs "$RUNNER_TEMP/pdf"
+          python3 test/validate_pdf_scale.py "$RUNNER_TEMP/pdf/WTP-2026-001-A3-drawings.pdf"
       - name: Self-test of the program (--self-test)
         run: |
           xvfb-run -a node_modules/.bin/electron --no-sandbox . --self-test="$RUNNER_TEMP/self-test.json"

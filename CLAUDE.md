@@ -44,7 +44,8 @@ Test suites (`npm test` runs them all): `test/engine.test.mjs` (369 checks witho
 data), `test/contract.test.mjs` (a design step reads only earlier steps, changes no inputs / criteria / DEFAULTS;
 `@tarikjabiri/dxf` pinned at 2.10.1), `test/files.test.cjs` (electron/files.js: safe save, autosave writer, known
 files, backup limits), `test/ratepack.test.mjs` (rate-pack signatures with a throwaway key, what a pack may change,
-same results on screen thread and worker), `test/plants.test.mjs` (built-plant validation, see `test/plants/README.md`;
+same results on screen thread and worker), `test/drawings.test.mjs` (drawing checks on every sample × variant, and
+that they catch errors), `test/plants.test.mjs` (built-plant validation, see `test/plants/README.md`;
 only a template so far).
 Renderer conventions for desktop use: long jobs go through `busy(label, fn)` (`dom.js`); CSV through `csvText(rows)`
 (`results.js`, UTF-8 BOM for Excel); opening a project from outside (Explorer, drop, recent) asks `confirmDiscard()`
@@ -56,6 +57,7 @@ Optional checks (need Playwright + Chromium, run `npm run build` first):
 python3 test/functional.py       # drives the UI: samples, forms, navigation
 python3 test/exports.py          # report PDF, Excel, drawings ZIP, project save/reopen
 node test/dxf-export.mjs <dir> && python3 test/validate_dxf.py <dir>   # all drawings as DXF + SVG (needs ezdxf)
+python3 test/validate_pdf_scale.py <dir>/WTP-2026-001-A3-drawings.pdf  # after electron.test.cjs: A3 + 100 mm bar
 PLAYWRIGHT_PATH=… ELECTRON_PATH=… node test/electron.test.cjs <dir>      # real Electron: bridge, PDF export (Linux: Xvfb)
 PLAYWRIGHT_PATH=… ELECTRON_PATH=… xvfb-run -a node test/electron-desktop.test.cjs <dir>   # worker, autosave, crash
                                  # recovery, backups, log, diagnostics (uses its own HOME in <dir>)
@@ -134,8 +136,16 @@ drawings, safe save on a Unicode path), exit 0 / 1; never writes crash recovery,
   the scaling test enforces it. Read raw-water values with `qGet(q, key, i)` / `qWorst(q, key)` from
   `engine/quality.js`.
 - Use `n()` from `calc.js` only inside LaTeX; plain text uses `fmt()`.
-- NWSDB CAD practice (from an RSC working drawing): dimension labels in whole millimetres without a unit – write them
-  with `mm()` from `draw/units.js`; levels stay in metres (`Lv`). DXF (`dxf.js`, `@tarikjabiri/dxf` pinned): AutoCAD
+- NWSDB CAD practice (from an RSC working drawing): dimension labels in whole millimetres without a unit; levels in
+  metres with two decimals (`lvl()`). Drawing primitives (`draw/units.js`): `Dm(x1, y1, x2, y2, off, text?)` is
+  associative – the value is measured (`{d}` placeholder; a text holding the measured value becomes a template; any
+  other typed value is flagged `override`); `Lv(x, y, label, z = y)` carries the level `z` in m MSL and makes its
+  text from it. A section drawn from its own floor (y = 0) gets its levels with `atDatum(dw, hydraulicWL)` (anchor:
+  the TWL/WL mark). Tag plan areas checked against the design with `{ q: 'sed.tank' | 'filt.bed' | 'ct.pass' |
+  'cwr.comp' | 'filt.ssf' }`. `draw/check.js` `checkDrawings(r, setup)` must stay at 0 failures for every sample
+  (`test/drawings.test.mjs`); `draw/datatable.js` = design data of unit sheets. Sheets (`sheet.js`): `sheetFit(dw)`
+  fits at the printed text size (`TEXT_MM` 3.5, `MIN_TEXT_MM` 2.5), standard `SCALES` only, 100 mm calibration bar
+  (checked in the PDF by `test/validate_pdf_scale.py`). DXF (`dxf.js`, `@tarikjabiri/dxf` pinned): AutoCAD
   2007, `$INSUNITS` 4, layer table `DXF_LAYERS` with line weights (monochrome.ctb plotting), CENTER2 / HIDDEN2,
   styles SANS / SANS BOLD / NIRMALA, dimensions exploded on DIM, material hatching as clipped line work (the
   library's built-in patterns are simplified and rotate shared data – use only SOLID from it). `test/validate_dxf.py`
