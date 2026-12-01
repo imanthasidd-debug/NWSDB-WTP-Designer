@@ -46,12 +46,29 @@ New-Item -ItemType Directory -Path $New -Force | Out-Null
 Copy-Item -Path (Join-Path $Src '*') -Destination $New -Recurse -Force
 Copy-Item -Path (Join-Path $PSScriptRoot 'uninstall.ps1') -Destination $New -Force
 if (Test-Path (Join-Path $PSScriptRoot 'Samples')) { Copy-Item -Path (Join-Path $PSScriptRoot 'Samples') -Destination $New -Recurse -Force }
-if (Test-Path $Dest) { Rename-Item -Path $Dest -NewName (Split-Path $Old -Leaf) }
-try {
-  Rename-Item -Path $New -NewName (Split-Path $Dest -Leaf)
-} catch {
-  if (Test-Path $Old) { Rename-Item -Path $Old -NewName (Split-Path $Dest -Leaf) } # put the old version back
-  throw
+# a file of the old version can be held open for a few seconds after the program closed (virus scanner, Windows
+# Search, a helper process still exiting): keep trying for up to 30 s
+function Rename-Retry([string]$path, [string]$name) {
+  for ($i = 0; $i -lt 30; $i++) {
+    try { Rename-Item -Path $path -NewName $name -ErrorAction Stop; return $true } catch { Start-Sleep -Seconds 1 }
+  }
+  return $false
+}
+$inPlace = $false
+if (Test-Path $Dest) {
+  if (-not (Rename-Retry $Dest (Split-Path $Old -Leaf))) {
+    # still held: update the files of the old version in place (not all at once, but the install completes)
+    Say 'The old version is still in use by another program; updating its files in place ...' 'Yellow'
+    Copy-Item -Path (Join-Path $New '*') -Destination $Dest -Recurse -Force
+    Remove-Item $New -Recurse -Force -ErrorAction SilentlyContinue
+    $inPlace = $true
+  }
+}
+if (-not $inPlace) {
+  if (-not (Rename-Retry $New (Split-Path $Dest -Leaf))) {
+    if (Test-Path $Old) { [void](Rename-Retry $Old (Split-Path $Dest -Leaf)) } # put the old version back
+    throw "Could not move the new version into $Dest. Close any program using that folder and run the installer again."
+  }
 }
 if (Test-Path $Old) { Remove-Item $Old -Recurse -Force -ErrorAction SilentlyContinue }
 
