@@ -1,7 +1,7 @@
 {
   "name": "nwsdb-wtp-designer",
   "productName": "NWSDB WTP Designer",
-  "version": "1.12.0",
+  "version": "1.13.0",
   "description": "Conventional water treatment plant design suite for the National Water Supply & Drainage Board, Sri Lanka",
   "main": "electron/main.js",
   "author": "National Water Supply & Drainage Board, Sri Lanka",
@@ -11,7 +11,7 @@
     "build": "node build/build.mjs",
     "start": "node build/build.mjs && electron .",
     "dev": "node build/build.mjs --dev && electron .",
-    "test": "node test/engine.test.mjs && node test/fixtures.test.mjs && node test/scaling.test.mjs && node test/contract.test.mjs && node test/files.test.cjs && node test/ratepack.test.mjs && node test/drawings.test.mjs && node test/plants.test.mjs",
+    "test": "node test/engine.test.mjs && node test/fixtures.test.mjs && node test/scaling.test.mjs && node test/contract.test.mjs && node test/files.test.cjs && node test/ratepack.test.mjs && node test/drawings.test.mjs && node test/motion.test.mjs && node test/plants.test.mjs",
     "dist": "node build/build.mjs && electron-builder --win nsis portable --x64",
     "test:engine": "node test/engine.test.mjs",
     "test:fixtures": "node test/fixtures.test.mjs",

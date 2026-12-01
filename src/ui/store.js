@@ -441,9 +441,30 @@ export function redo() {
   emit('project');
   autosave();
 }
-export function navigate(page) {
+// page history: Back / Forward (title bar, Alt+← / Alt+→, mouse side buttons)
+const navHist = { back: [], fwd: [] };
+export function navigate(page, how) {
+  if (!how && store.page && page !== store.page) {
+    navHist.back.push(store.page);
+    if (navHist.back.length > 50) navHist.back.shift();
+    navHist.fwd.length = 0;
+  }
   store.page = page;
   emit('page');
+}
+export const canGoBack = () => navHist.back.length > 0;
+export const canGoForward = () => navHist.fwd.length > 0;
+export function goBack() {
+  const p = navHist.back.pop();
+  if (!p) return;
+  navHist.fwd.push(store.page);
+  navigate(p, 'history');
+}
+export function goForward() {
+  const p = navHist.fwd.pop();
+  if (!p) return;
+  navHist.back.push(store.page);
+  navigate(p, 'history');
 }
 export function markSaved(path) {
   store.filePath = path || store.filePath;

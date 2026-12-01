@@ -44,9 +44,18 @@ Test suites (`npm test` runs them all): `test/engine.test.mjs` (369 checks witho
 data), `test/contract.test.mjs` (a design step reads only earlier steps, changes no inputs / criteria / DEFAULTS;
 `@tarikjabiri/dxf` pinned at 2.10.1), `test/files.test.cjs` (electron/files.js: safe save, autosave writer, known
 files, backup limits), `test/ratepack.test.mjs` (rate-pack signatures with a throwaway key, what a pack may change,
-same results on screen thread and worker), `test/drawings.test.mjs` (drawing checks on every sample × variant, and
+same results on screen thread and worker), `test/motion.test.mjs` (animated plant follows the design physics),
+`test/drawings.test.mjs` (drawing checks on every sample × variant, and
 that they catch errors), `test/plants.test.mjs` (built-plant validation, see `test/plants/README.md`;
 only a template so far).
+Animated plant (`draw/pfd.js` + `draw/motion.js`): every timed motion is a pure function of plant time from the
+design results (`motionModel`: settling by overflow rate and calculated removal, floc growth over the flocculation
+time, filter level along `hlCurve` then air scour / backwash minutes, contact time, reservoir mass balance); one
+clock per diagram (`animatePFD`: time scale `TIME_SCALES`, pause / step / replay, stops off screen); anything not
+at time scale is labelled Illustrative. Physics checked by `test/motion.test.mjs`. Settings: `motion`
+(auto / reduce / full → `html[data-motion]`), `animQuality`, `timeScale`. Navigation: `navigate(page)` keeps a
+Back / Forward history (`goBack` / `goForward` in `store.js`); command palette `palette.js` (Ctrl+K / Ctrl+F),
+items from `paletteItems()` in `app.js`; F5 = `recalcNow()`.
 Renderer conventions for desktop use: long jobs go through `busy(label, fn)` (`dom.js`); CSV through `csvText(rows)`
 (`results.js`, UTF-8 BOM for Excel); opening a project from outside (Explorer, drop, recent) asks `confirmDiscard()`
 first; paths of dropped files are read in the preload (`webUtils.getPathForFile`) and checked in main.

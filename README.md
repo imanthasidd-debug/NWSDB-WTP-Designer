@@ -7,6 +7,30 @@ storage & pumping → residuals → hydraulic profile → site layout → power 
 
 *For the National Water Supply & Drainage Board, Sri Lanka.*
 
+**Version 1.13 – animated plant driven by the design, faster navigation**
+* **The animated plant shows the real process, from the design results**, on one plant clock with one time scale for
+  every unit (Real time · 1 s = 1 min · 1 s = 10 min · 1 s = 1 h), with Pause / Play, a 1-hour step, Replay and the
+  plant time:
+  * **sedimentation** – particles cross the tank in the detention time; those settling faster than the overflow
+    rate (surface loading) reach the floor, slower ones carry over the weir, in the calculated share (e.g. 98.8 %
+    removed);
+  * **flocculation** – water passes in the flocculation time and the flocs grow on the way;
+  * **filters** – the water level rises with the head loss along the calculated head-loss curve through the run,
+    then air scour and backwash run for their design minutes;
+  * **chlorine contact** – the tracer takes the contact time, fading as the chlorine is used (dose → residual);
+  * **clear water reservoir** – level by mass balance of plant output and pumping hours (steady at TWL when pumped
+    round the clock; it was a looping rise and fall before); service reservoir from the supply – demand mass curve;
+  * only duty pumps turn. Hovering a unit shows the numbers behind its motion. Pipe flow, pumps and mixers are too
+    fast to show at the time scale and are marked *Illustrative*.
+* **Command palette (Ctrl+K or Ctrl+F, or *Search* in the title bar)**: type to go to any page, drawing set, sample
+  or recent project, or to run a command (save, open, export, recalculate, theme).
+* **Back / Forward** through the pages you visited (title bar, Alt+← / Alt+→, mouse side buttons); **breadcrumbs**
+  (project › group › page) on every page; **F5** recalculates; pages fade in briefly. The page-header button that
+  goes to the page before in the list is now called *Previous*.
+* **Settings → Appearance**: *Motion* (Auto follows Windows "Show animations", Reduced, Full) – Reduced turns off
+  animations and transitions and shows the plant as a still picture with its values; *Animation quality* (Low /
+  Medium / High particle counts) for older PCs. The animation stops when off screen or minimised.
+
 **Version 1.12 – drawings checked against the design**
 * **Same level on every drawing.** Sections of the sedimentation tanks, clarifiers, DAF units, flocculators and the
   chlorine contact tank now give their levels in m above MSL from the hydraulic calculation (they showed levels from
@@ -374,7 +398,7 @@ signs the program and Setup (see *Developer notes*). To check a PC: `"NWSDB WTP 
 | Outputs | SLS 614 compliance & log credits, design-check register (Locate), PDF report, Excel workbook, NWSDB A3 drawing pack (PDF / DXF / SVG) |
 | Library | NWSDB Design Manuals D2 and D3 (clause index, project compliance, design tables, errata), NWSDB Rate Book 2025 (rates, graphs, estimate format), editable design-criteria library, engineering toolbox, help, settings |
 
-Shortcuts: `Ctrl+N` new · `Ctrl+O` open · `Ctrl+S` save · `Ctrl+Z/Y` undo/redo · `Ctrl+P` report · `Ctrl+E` Excel · `Ctrl+1…9` pages.
+Shortcuts: `Ctrl+K` / `Ctrl+F` search · `Ctrl+N` new · `Ctrl+O` open · `Ctrl+S` save · `Ctrl+Z/Y` undo/redo · `Ctrl+P` report · `Ctrl+E` Excel · `Ctrl+1…9` pages · `Alt+←/→` back / forward · `F5` recalculate.
 
 Three sample projects are available from **File → Sample projects** (and as `.wtpd` files in the `Samples` folder):
 a 42 MLD wet-zone river plant (Gampaha), a 12.5 MLD dry-zone reservoir plant (Anuradhapura) and a 2.3 MLD

@@ -6,7 +6,18 @@
 // statik = true gives a print version (literal colours, no animation) for the report.
 import { fmt } from '../../core/util.js';
 import { h, icon } from '../dom.js';
-import { navigate } from '../store.js';
+import { navigate, saveSettings, store } from '../store.js';
+import {
+  QUALITY,
+  TIME_SCALES,
+  clockText,
+  filterState,
+  flocParticle,
+  levelAt,
+  motionModel,
+  sedParticle,
+  tracerAt,
+} from './motion.js';
 
 const PAGE_OF = {
   intake: 'intake',
@@ -145,8 +156,175 @@ const bubbles = (x0, y0, w, n, cls = 'pf-rise') =>
 function impeller(P, cx, cy, r, cls = 'pf-spin') {
   return `<g class="${cls}"><circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="none"/>${[0, 60, 120].map((a) => `<path d="M${cx},${cy}L${cx + r * Math.cos((a * Math.PI) / 180)},${cy + r * Math.sin((a * Math.PI) / 180)}M${cx},${cy}L${cx - r * Math.cos((a * Math.PI) / 180)},${cy - r * Math.sin((a * Math.PI) / 180)}" stroke="${P.equip}" stroke-width="2.2" stroke-linecap="round"/>`).join('')}<circle cx="${cx}" cy="${cy}" r="2.4" fill="${P.line}"/></g>`;
 }
-function pumpSym(P, cx, cy, r = 13) {
-  return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${P.surface}" stroke="${P.line}" stroke-width="1.6"/><path d="M${cx},${cy - r}H${cx + r + 8}V${cy - r + 7}H${cx + r - 2}" fill="${P.surface}" stroke="${P.line}" stroke-width="1.4"/>${impeller(P, cx, cy, r - 4)}`;
+function pumpSym(P, cx, cy, r = 13, running = true) {
+  return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${P.surface}" stroke="${P.line}" stroke-width="1.6"/><path d="M${cx},${cy - r}H${cx + r + 8}V${cy - r + 7}H${cx + r - 2}" fill="${P.surface}" stroke="${P.line}" stroke-width="1.4"/>${impeller(P, cx, cy, r - 4, running ? 'pf-spin' : 'pf-stop')}`;
+}
+
+// ------------------------------------------------------------------ design-driven motion (motion.js)
+// The parts below are placed from the motion model at plant time t: on screen by animatePFD() (one clock for the
+// whole diagram), in print at a representative moment. Unit coordinates as the unit drawings.
+const fx = (v) => v.toFixed(1);
+/** point at fraction u (0..1) of the length of a polyline */
+function alongPath(pts, u) {
+  const seg = pts.slice(1).map((p, i) => Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1]));
+  let d = Math.max(0, Math.min(1, u)) * seg.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < seg.length; i++) {
+    if (d <= seg[i] || i === seg.length - 1) {
+      const k = seg[i] ? Math.min(1, d / seg[i]) : 0;
+      return [pts[i][0] + (pts[i + 1][0] - pts[i][0]) * k, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * k];
+    }
+    d -= seg[i];
+  }
+  return pts[pts.length - 1];
+}
+/** settling tank geometry: inlet → outlet along x, water from `top` down to the floor */
+const SED_GEO = {
+  rect: {
+    pos: (u) => 22 + u * (CW - 14 - 22),
+    floor: (x) => (x < 28 ? CH - 12 + ((28 - x) / 18) * 4 : CH - 12 + ((x - 28) * (63 - (CH - 12))) / (CW - 7 - 28)),
+  },
+  // circular clarifier: from the centre well out to the peripheral weirs, alternately left and right
+  circ: {
+    pos: (u, i) => 59 + (i % 2 ? 1 : -1) * (8 + u * 42),
+    floor: (x) => 56 + (1 - Math.min(1, Math.abs(x - 59) / 52)) * (CH - 8 - 56),
+  },
+};
+const SED_TOP = 28;
+function sedXY(kind, sed, p, t) {
+  const g = SED_GEO[kind] || SED_GEO.rect;
+  const s = sedParticle(sed, p, t);
+  const x = g.pos(s.u, p.i);
+  const y = SED_TOP + s.d * (g.floor(x) - 2 - SED_TOP);
+  return { x, y, o: s.state === 'out' ? 0.25 : s.state === 'settled' ? 0.95 : 0.85 };
+}
+const FLOC_PATH = {
+  paddle: [
+    [10, 46],
+    [CW - 10, 46],
+  ],
+  hbaffle: [
+    15,
+    22,
+    15,
+    CH - 14,
+    33,
+    CH - 14,
+    33,
+    24,
+    51,
+    24,
+    51,
+    CH - 14,
+    69,
+    CH - 14,
+    69,
+    24,
+    87,
+    24,
+    87,
+    CH - 14,
+    105,
+    CH - 14,
+    105,
+    22,
+  ],
+  vbaffle: [
+    15,
+    24,
+    15,
+    CH - 12,
+    33,
+    CH - 12,
+    33,
+    28,
+    51,
+    28,
+    51,
+    CH - 12,
+    69,
+    CH - 12,
+    69,
+    28,
+    87,
+    28,
+    87,
+    CH - 12,
+    105,
+    CH - 12,
+    105,
+    24,
+  ],
+};
+const pairs = (a) =>
+  Array.isArray(a[0]) ? a : a.reduce((o, v, i) => (i % 2 ? (o[o.length - 1].push(v), o) : [...o, [v]]), []);
+const flocPts = (type) => pairs(FLOC_PATH[type] || FLOC_PATH.vbaffle);
+const CT_PATH = pairs([
+  12,
+  22,
+  CW - 14,
+  22,
+  CW - 14,
+  37,
+  14,
+  37,
+  14,
+  52,
+  CW - 14,
+  52,
+  CW - 14,
+  67,
+  14,
+  67,
+  14,
+  CH - 10,
+  CW - 12,
+  CH - 10,
+]);
+const FILT = { top: 16, clean: 30, media: 42 }; // filter water box: clean-bed level y = 30, terminal head y = 16
+const filtY = (lv) => FILT.clean - lv * (FILT.clean - FILT.top);
+// reservoirs: water from the floor up; dead water below LWL is the fixed part
+const CWR_BOX = { y: 30, b: CH - 6 },
+  SUP_BOX = { y: 20, b: 38 };
+const lvScale = (f, dead = 0.15) => dead + (1 - dead) * Math.max(0, Math.min(1, f));
+const lvTransform = (box, k) => `translate(0,${fx(box.b)}) scale(1,${k.toFixed(3)}) translate(0,${fx(-box.b)})`;
+
+function sedDots(P, s, kind, fallback) {
+  const sed = s.mo?.sed;
+  if (!sed) return fallback;
+  return `<g data-anim="sed" data-kind="${kind}">${sed.particles
+    .map((p) => {
+      const q = sedXY(kind, sed, p, s.t0);
+      return `<circle data-i="${p.i}" cx="${fx(q.x)}" cy="${fx(q.y)}" r="${p.out ? 1.1 : 1.6}" fill="${P.ground}" opacity="${q.o}"/>`;
+    })
+    .join('')}</g>`;
+}
+function flocDots(s, type, fallback) {
+  const fl = s.mo?.floc;
+  if (!fl) return fallback;
+  const pts = flocPts(type);
+  return `<g data-anim="floc" data-kind="${type}">${fl.particles
+    .map((p) => {
+      const q = flocParticle(fl, p, s.t0);
+      const [x, y] = alongPath(pts, q.u);
+      return `<circle data-i="${p.i}" cx="${fx(x)}" cy="${fx(y)}" r="${(0.6 + 2.2 * q.size).toFixed(2)}" fill="rgba(120,90,50,.85)"/>`;
+    })
+    .join('')}</g>`;
+}
+function ctDots(P, s) {
+  const ct = s.mo?.ct;
+  if (!ct) return '';
+  return `<g data-anim="ct">${[0, 1 / 3, 2 / 3]
+    .map((ph, i) => {
+      const u = tracerAt(ct, s.t0, ph);
+      const [x, y] = alongPath(CT_PATH, u);
+      return `<circle data-i="${i}" data-ph="${ph}" cx="${fx(x)}" cy="${fx(y)}" r="2.6" fill="${P.cl}" stroke="${P.line}" stroke-width=".4" opacity="${(0.95 - 0.6 * u).toFixed(2)}"/>`;
+    })
+    .join('')}</g>`;
+}
+
+/** moment shown in print and with reduced motion: mid-way through the processes */
+function stillTime(mo) {
+  return mo.filt ? mo.filt.run * 0.7 : mo.sed ? mo.sed.hrt * 0.6 : 0;
 }
 
 // ------------------------------------------------------------------ unit drawings (local 0..CW × 0..CH; inlet left, outlet right)
@@ -192,22 +370,22 @@ const UNITS = {
   },
   floc(P, s) {
     if (s.type === 'paddle') {
-      return `${tank(P, 2, 14, CW - 4, CH - 14, 5)}${water(7, 26, CW - 14, CH - 31, s.cIn)}${[30, 59, 88].map((x) => `<g class="pf-spin slow"><rect x="${x - 1.5}" y="38" width="3" height="40" fill="${P.equip}"/><rect x="${x - 20}" y="56.5" width="40" height="3" fill="${P.equip}"/><circle cx="${x}" cy="58" r="20" fill="none" stroke="none"/></g>`).join('')}<path d="M7,58H${CW - 7}" stroke="${P.line}" stroke-width="1.6"/>${particles(10, 30, CW - 20, 8, 'rgba(120,90,50,.85)', 'pf-drift', 1.8, 50)}`;
+      return `${tank(P, 2, 14, CW - 4, CH - 14, 5)}${water(7, 26, CW - 14, CH - 31, s.cIn)}${[30, 59, 88].map((x) => `<g class="pf-spin slow"><rect x="${x - 1.5}" y="38" width="3" height="40" fill="${P.equip}"/><rect x="${x - 20}" y="56.5" width="40" height="3" fill="${P.equip}"/><circle cx="${x}" cy="58" r="20" fill="none" stroke="none"/></g>`).join('')}<path d="M7,58H${CW - 7}" stroke="${P.line}" stroke-width="1.6"/>${flocDots(s, 'paddle', particles(10, 30, CW - 20, 8, 'rgba(120,90,50,.85)', 'pf-drift', 1.8, 50))}`;
     }
     if (s.type === 'hbaffle') {
       return `<rect x="2" y="10" width="${CW - 4}" height="${CH - 10}" rx="2" fill="${P.concrete}" stroke="${P.line}" stroke-width="1"/><rect x="7" y="15" width="${CW - 14}" height="${CH - 20}" fill="${s.cIn}"/>
         ${[24, 42, 60, 78, 96].map((x, i) => `<path d="M${x},${i % 2 ? CH - 5 : 15}V${i % 2 ? 34 : CH - 24}" stroke="${P.line}" stroke-width="3"/>`).join('')}
-        <path d="M15,22V${CH - 14}H33V24H51V${CH - 14}H69V24H87V${CH - 14}H105V22" fill="none" stroke="rgba(255,255,255,.85)" stroke-width="1.6" class="pf-flow3"/>${particles(10, 20, CW - 20, 8, 'rgba(120,90,50,.85)', 'pf-drift', 1.8, 60)}`;
+        <path d="M15,22V${CH - 14}H33V24H51V${CH - 14}H69V24H87V${CH - 14}H105V22" fill="none" stroke="rgba(255,255,255,.85)" stroke-width="1.6" class="pf-flow3"/>${flocDots(s, 'hbaffle', particles(10, 20, CW - 20, 8, 'rgba(120,90,50,.85)', 'pf-drift', 1.8, 60))}`;
     }
     return `${tank(P, 2, 10, CW - 4, CH - 10, 5)}${water(7, 20, CW - 14, CH - 25, s.cIn)}
       ${[24, 42, 60, 78, 96].map((x, i) => `<path d="M${x},${i % 2 ? CH - 5 : 14}V${i % 2 ? 38 : CH - 22}" stroke="${P.line}" stroke-width="3"/>`).join('')}
-      <path d="M15,24V${CH - 12}H33V28H51V${CH - 12}H69V28H87V${CH - 12}H105V24" fill="none" stroke="rgba(255,255,255,.85)" stroke-width="1.6" class="pf-flow3"/>${particles(10, 26, CW - 20, 8, 'rgba(120,90,50,.85)', 'pf-drift', 2, 56)}`;
+      <path d="M15,24V${CH - 12}H33V28H51V${CH - 12}H69V28H87V${CH - 12}H105V24" fill="none" stroke="rgba(255,255,255,.85)" stroke-width="1.6" class="pf-flow3"/>${flocDots(s, 'vbaffle', particles(10, 26, CW - 20, 8, 'rgba(120,90,50,.85)', 'pf-drift', 2, 56))}`;
   },
   sed(P, s) {
     if (s.type === 'circ') {
       return `<path d="M2,14H${CW - 2}V58L66,${CH}H52L2,58Z" fill="${P.concrete}" stroke="${P.line}" stroke-width="1"/><path d="M7,24H${CW - 7}V56L64,${CH - 6}H54L7,56Z" fill="url(#pfg-${s.id})"/>
         <rect x="50" y="20" width="18" height="26" fill="none" stroke="${P.line}" stroke-width="1.4"/><path d="M59,4V70" stroke="${P.line}" stroke-width="2"/><rect x="52" y="0" width="14" height="8" fill="${P.equip}"/>
-        <g class="pf-rake"><path d="M59,66L14,52M59,66L104,52" stroke="${P.equip}" stroke-width="2"/></g>${particles(12, 28, CW - 26, 10, P.ground, 'pf-fall', 1.5, 22)}<path d="M54,${CH - 7}H64" stroke="${P.ground}" stroke-width="5"/>
+        <g class="pf-rake"><path d="M59,66L14,52M59,66L104,52" stroke="${P.equip}" stroke-width="2"/></g>${sedDots(P, s, 'circ', particles(12, 28, CW - 26, 10, P.ground, 'pf-fall', 1.5, 22))}<path d="M54,${CH - 7}H64" stroke="${P.ground}" stroke-width="5"/>
         <path d="M8,22h8M${CW - 16},22h8" stroke="${P.line}" stroke-width="2"/>`;
     }
     const tubes =
@@ -219,7 +397,7 @@ const UNITS = {
     return `<path d="M2,14H${CW - 2}V66L28,${CH - 4}H20L12,${CH}H6L2,${CH - 8}Z" fill="${P.concrete}" stroke="${P.line}" stroke-width="1"/>
       <path d="M7,24H${CW - 7}V63L28,${CH - 10}H20L13,${CH - 6}H9L7,${CH - 12}Z" fill="url(#pfg-${s.id})"/>
       <path d="M18,24V48" stroke="${P.line}" stroke-width="2"/>${tubes}
-      ${particles(22, 28, CW - 34, 12, P.ground, 'pf-fall', 1.5, 24)}<path d="M10,${CH - 8}L28,${CH - 12}L${CW - 7},63" fill="none" stroke="${P.ground}" stroke-width="3" opacity=".9"/>
+      ${sedDots(P, s, 'rect', particles(22, 28, CW - 34, 12, P.ground, 'pf-fall', 1.5, 24))}<path d="M10,${CH - 8}L28,${CH - 12}L${CW - 7},63" fill="none" stroke="${P.ground}" stroke-width="3" opacity=".9"/>
       <g class="pf-scrape"><rect x="34" y="${CH - 20}" width="10" height="4" fill="${P.equip}"/></g>
       <path d="M${CW - 22},24v6h15" fill="none" stroke="${P.line}" stroke-width="1.6"/>${[0, 1, 2].map((k) => `<circle cx="${CW - 18 + k * 5}" cy="30" r="1.2" fill="rgba(255,255,255,.95)" class="pf-drip" style="animation-delay:${k * 0.4}s"/>`).join('')}`;
   },
@@ -229,32 +407,35 @@ const UNITS = {
         ${[24, 44, 64, 84, 104].map((x, i) => `<path d="M${x},28V${CH - 12}" stroke="rgba(255,255,255,.8)" stroke-width="1.2" class="pf-down" style="animation-delay:${i * 0.3}s"/>`).join('')}<path d="M7,${CH - 9}H${CW - 7}" stroke="${P.line}" stroke-width="2" stroke-dasharray="3 3"/>`;
     }
     const dual = s.type === 'dual';
-    return `${tank(P, 2, 6, CW - 4, CH - 6, 5)}${water(7, 16, CW - 14, 26, s.cIn)}
+    // water level above the media from the head-loss curve; air scour and backwash at the end of the run
+    const fs = s.mo?.filt ? filterState(s.mo.filt, s.t0) : null;
+    const wy = fs ? filtY(fs.level) : FILT.top;
+    return `${tank(P, 2, 6, CW - 4, CH - 6, 5)}<rect data-fw x="7" y="${fx(wy)}" width="${CW - 14}" height="${fx(FILT.media - wy)}" fill="${s.cIn}"/><path data-fs d="M7,${fx(wy)}h${CW - 14}" stroke="rgba(255,255,255,.7)" stroke-width="1.2"/>
       <path d="M20,30h14v6h-14zM62,30h14v6h-14z" fill="${P.surface}" stroke="${P.line}" stroke-width="1"/>
       ${dual ? `<rect x="7" y="42" width="${CW - 14}" height="12" fill="${P.anth}"/><rect x="7" y="54" width="${CW - 14}" height="14" fill="${P.sand}"/>` : `<rect x="7" y="42" width="${CW - 14}" height="26" fill="${P.sand}"/>`}
       ${particles(9, 43, CW - 18, 14, 'rgba(0,0,0,.18)', '', 0.9, 24)}
       <rect x="7" y="68" width="${CW - 14}" height="9" fill="${P.gravel}"/><rect x="7" y="77" width="${CW - 14}" height="9" fill="${s.cOut}"/><path d="M7,77H${CW - 7}" stroke="${P.line}" stroke-width="1.2" stroke-dasharray="2 3"/>
-      ${[20, 38, 56, 74, 92].map((x, i) => `<path d="M${x},20V${CH - 10}" stroke="rgba(255,255,255,.85)" stroke-width="1.3" class="pf-down" style="animation-delay:${i * 0.25}s"/>`).join('')}
-      ${bubbles(14, 66, CW - 30, 8, 'pf-bw')}`;
+      <g data-fdown opacity="${fs && fs.phase !== 'run' ? 0 : 1}">${[20, 38, 56, 74, 92].map((x, i) => `<path d="M${x},20V${CH - 10}" stroke="rgba(255,255,255,.85)" stroke-width="1.3" class="pf-down" style="animation-delay:${i * 0.25}s"/>`).join('')}</g>
+      ${fs ? `<g data-fair opacity="${fs.phase === 'air' ? 1 : 0}">${bubbles(14, 66, CW - 30, 8, 'pf-rise')}</g><g data-fwash opacity="${fs.phase === 'wash' ? 1 : 0}">${[20, 38, 56, 74, 92].map((x, i) => `<path d="M${x},${CH - 10}V20" stroke="rgba(255,255,255,.95)" stroke-width="1.6" class="pf-up" style="animation-delay:${i * 0.2}s"/>`).join('')}</g>` : bubbles(14, 66, CW - 30, 8, 'pf-bw')}`;
   },
   dis(P, s) {
     return `<rect x="2" y="10" width="${CW - 4}" height="${CH - 10}" rx="2" fill="${P.concrete}" stroke="${P.line}" stroke-width="1"/><rect x="7" y="15" width="${CW - 14}" height="${CH - 20}" fill="${s.cIn}"/>
       ${[0, 1, 2, 3].map((k) => `<path d="M7,${30 + k * 15}H${k % 2 ? 22 : CW - 22}" stroke="${P.line}" stroke-width="2.6" transform="translate(${k % 2 ? CW - 29 : 0},0)"/>`).join('')}
-      <path d="M12,22H${CW - 14}V37H14V52H${CW - 14}V67H14V${CH - 10}H${CW - 12}" fill="none" stroke="rgba(255,255,255,.85)" stroke-width="1.6" class="pf-flow3"/>`;
+      <path d="M12,22H${CW - 14}V37H14V52H${CW - 14}V67H14V${CH - 10}H${CW - 12}" fill="none" stroke="rgba(255,255,255,.85)" stroke-width="1.6" class="pf-flow3"/>${ctDots(P, s)}`;
   },
   cwr(P, s) {
     return `<path d="M2,16H${CW - 2}V${CH}H2Z" fill="${P.concrete}" stroke="${P.line}" stroke-width="1"/><rect x="2" y="10" width="${CW - 4}" height="7" fill="${P.concrete}" stroke="${P.line}" stroke-width="1"/>
-      <g class="pf-level"><rect x="8" y="30" width="${CW - 16}" height="${CH - 36}" fill="${s.cIn}"/><path d="M8,30H${CW - 8}" stroke="rgba(255,255,255,.75)" stroke-width="1.2"/></g>
+      <g data-lv="cwr" transform="${lvTransform(CWR_BOX, s.mo?.cwr ? lvScale(levelAt(s.mo.cwr, s.t0)) : 1)}"><rect x="8" y="30" width="${CW - 16}" height="${CH - 36}" fill="${s.cIn}"/><path d="M8,30H${CW - 8}" stroke="rgba(255,255,255,.75)" stroke-width="1.2"/></g>
       <path d="M30,10V2h8v8M80,10V2h8v8" fill="none" stroke="${P.line}" stroke-width="1.4"/><path d="M${CW / 2},${CH - 6}v-14" stroke="${P.line}" stroke-width="1" stroke-dasharray="2 2"/>${tri(CW / 2 + 0, 30)}`;
   },
   twp(P, s) {
     return `<rect x="4" y="20" width="${CW - 8}" height="${CH - 20}" fill="${P.surface}" stroke="${P.line}" stroke-width="1.2"/><path d="M0,22L${CW / 2},6L${CW},22" fill="none" stroke="${P.line}" stroke-width="1.4"/>
-      ${pumpSym(P, 34, 66, 11)}${pumpSym(P, 76, 66, 11)}<path d="M0,66H23M45,66H65M14,66V50H96V40H${CW}" fill="none" stroke="${P.line}" stroke-width="2.2"/><path d="M87,66V50" stroke="${P.line}" stroke-width="2.2"/>
+      ${pumpSym(P, 34, 66, 11, (s.duty ?? 1) >= 1)}${pumpSym(P, 76, 66, 11, (s.duty ?? 1) >= 2)}<path d="M0,66H23M45,66H65M14,66V50H96V40H${CW}" fill="none" stroke="${P.line}" stroke-width="2.2"/><path d="M87,66V50" stroke="${P.line}" stroke-width="2.2"/>
       <rect x="44" y="26" width="30" height="12" rx="2" fill="${P.surface}" stroke="${P.line}" stroke-width="1"/><path d="M48,32h22" stroke="${P.ok}" stroke-width="2"/>`;
   },
   supply(P, s) {
     return `<path d="M30,${CH}L44,40H74L88,${CH}" fill="none" stroke="${P.line}" stroke-width="1.6"/><path d="M38,${CH - 20}H80M41,${CH - 38}H77" stroke="${P.line}" stroke-width="1"/>
-      <path d="M34,40V12Q59,0 84,12V40Z" fill="${P.concrete}" stroke="${P.line}" stroke-width="1.2"/><g class="pf-level"><rect x="38" y="20" width="42" height="18" fill="${s.cIn}"/></g>
+      <path d="M34,40V12Q59,0 84,12V40Z" fill="${P.concrete}" stroke="${P.line}" stroke-width="1.2"/><g data-lv="supply" transform="${lvTransform(SUP_BOX, s.mo?.supply ? lvScale(levelAt(s.mo.supply, s.t0), 0.2) : 1)}"><rect x="38" y="20" width="42" height="18" fill="${s.cIn}"/></g>
       <path d="M59,40V${CH}" stroke="${P.line}" stroke-width="2"/><path d="M59,${CH - 4}H${CW - 4}" stroke="${s.cIn}" stroke-width="3" class="pf-flow2"/>${[0, 1, 2].map((k) => `<path d="M${96 + k * 6},${CH - 14}l3,4-3,4" fill="none" stroke="${P.prim}" stroke-width="1.4" class="pf-blink" style="animation-delay:${k * 0.3}s"/>`).join('')}`;
   },
   // residuals (smaller, row 3)
@@ -381,8 +562,30 @@ function streamState(r) {
   };
 }
 
-export function pfdSVG(r, { width = 1100, interactive = true, statik = false } = {}) {
+/** what drives the motion of a unit (tooltip) */
+function motionTip(key, mo, r) {
+  const h = (s) => fmt(s / 3600, s < 36000 ? 2 : 1);
+  if ((key === 'sed' || key === 'presed') && mo.sed && key === 'sed')
+    return ` | animation: crosses in ${h(mo.sed.hrt)} h; particles settling faster than ${fmt(mo.sed.sor, 2)} m/h (overflow rate) reach the floor – ${fmt(mo.sed.removal * 100, 1)} % removed`;
+  if (key === 'floc' && mo.floc)
+    return ` | animation: ${fmt(mo.floc.t / 60, 0)} min through the flocculator, flocs grow on the way; G ${mo.floc.stages.map((s) => fmt(s.G, 0)).join(' → ')} s⁻¹`;
+  if (key === 'filt' && mo.filt)
+    return ` | animation: level rises with head loss to ${fmt(mo.filt.headloss, 2)} m over a ${h(mo.filt.run)} h run, then ${mo.filt.air ? `${fmt(mo.filt.air / 60, 0)} min air scour and ` : ''}${fmt(mo.filt.wash / 60, 0)} min backwash`;
+  if (key === 'dis' && mo.ct)
+    return ` | animation: ${fmt(mo.ct.t / 60, 0)} min contact time (T10 ${fmt(mo.ct.t10 / 60, 0)} min); Cl₂ ${fmt(mo.ct.dose, 2)} → ${fmt(mo.ct.residual, 2)} mg/L`;
+  if (key === 'cwr' && mo.cwr)
+    return mo.cwr.steady
+      ? ' | animation: level steady at TWL – pumped out round the clock at the inflow rate'
+      : ` | animation: level by mass balance, ${fmt(mo.cwr.swing, 2)} m swing over the day (${fmt(r.storage?.inputs?.pumpHours, 0)} h pumping)`;
+  if (key === 'supply' && mo.supply) return ' | animation: service reservoir level from the supply – demand mass curve';
+  return '';
+}
+
+export function pfdSVG(r, { width = 1100, interactive = true, statik = false, quality = 'medium' } = {}) {
   void width;
+  // design-driven motion (motion.js): one model, placed at a representative moment; animatePFD() moves it
+  const mo = motionModel(r, { particles: QUALITY[quality] || QUALITY.medium });
+  const t0 = stillTime(mo);
   const P = statik ? LIGHT : VARS;
   const pr = r.process;
   const keys = pr.train.map((t) => t.key);
@@ -441,6 +644,7 @@ export function pfdSVG(r, { width = 1100, interactive = true, statik = false } =
     .pf-bw{opacity:0;animation:pfBw 12s linear infinite}@keyframes pfBw{0%,78%{opacity:0;transform:translateY(0)}82%{opacity:1}100%{opacity:0;transform:translateY(-34px)}}
     .pf-drip{animation:pfDrip 1.2s linear infinite}@keyframes pfDrip{0%{transform:translateY(0);opacity:1}100%{transform:translateY(14px);opacity:0}}
     .pf-down{stroke-dasharray:4 8;animation:pfDown 1.4s linear infinite}@keyframes pfDown{to{stroke-dashoffset:-24}}
+    .pf-up{stroke-dasharray:4 8;animation:pfUp .9s linear infinite}@keyframes pfUp{to{stroke-dashoffset:24}}
     .pf-wave{animation:pfWave 2.4s linear infinite}@keyframes pfWave{to{transform:translateX(16px)}}
     .pf-scrape{animation:pfScrape 9s ease-in-out infinite alternate}@keyframes pfScrape{to{transform:translateX(56px)}}
     .pf-rake{transform-box:view-box;animation:pfRake 4s ease-in-out infinite alternate}@keyframes pfRake{to{transform:skewY(-4deg)}}
@@ -450,6 +654,7 @@ export function pfdSVG(r, { width = 1100, interactive = true, statik = false } =
     .pf-pulse{transform-box:fill-box;transform-origin:center;animation:pfPulse 1.4s ease-out infinite}@keyframes pfPulse{0%{transform:scale(1);opacity:.7}100%{transform:scale(2.6);opacity:0}}
     .pf-u{cursor:pointer}.pf-u:hover .pf-hl{opacity:1}.pf-hl{opacity:0;transition:opacity .15s}
     .pf-paused *{animation-play-state:paused!important}
+    [data-motion=reduce] .pf-root *{animation:none!important}
     @media (prefers-reduced-motion:reduce){.pf-root *{animation:none!important}}
   </style>`;
   out.push(
@@ -589,11 +794,19 @@ export function pfdSVG(r, { width = 1100, interactive = true, statik = false } =
   for (const u of units) {
     const sIn = inState(u.key),
       sOut = outState(u.key);
-    const spec = { id: u.key, type: typeOf[u.key], cIn: waterColor(sIn.turb), cOut: waterColor(sOut.turb) };
+    const spec = {
+      id: u.key,
+      type: typeOf[u.key],
+      cIn: waterColor(sIn.turb),
+      cOut: waterColor(sOut.turb),
+      mo,
+      t0,
+      duty: u.key === 'twp' ? r.storage?.inputs?.nDuty : u.key === 'rwp' ? r.intake?.inputs?.nDuty : 1,
+    };
     const draw = UNITS[u.key] ? UNITS[u.key](P, spec) : '';
     const mod = MOD_OF[u.key];
     const stt = mod ? status(mod) : 'ok';
-    const tip = `${NAME[u.key]} – ${subText(u.key, r)}${sOut.Q ? ` | out: ${fmt(sOut.Q, 0)} m³/d, ${fmt(sOut.turb, sOut.turb < 10 ? 2 : 0)} NTU${sOut.pH ? `, pH ${fmt(sOut.pH, 1)}` : ''}` : ''}`;
+    const tip = `${NAME[u.key]} – ${subText(u.key, r)}${sOut.Q ? ` | out: ${fmt(sOut.Q, 0)} m³/d, ${fmt(sOut.turb, sOut.turb < 10 ? 2 : 0)} NTU${sOut.pH ? `, pH ${fmt(sOut.pH, 1)}` : ''}` : ''}${motionTip(u.key, mo, r)}`;
     out.push(
       `<g class="pf-u" ${interactive ? `data-page="${PAGE_OF[u.key] || ''}"` : ''} transform="translate(${u.x},${u.y})"><title>${tip}</title>`,
     );
@@ -670,7 +883,7 @@ export function pfdSVG(r, { width = 1100, interactive = true, statik = false } =
     }
   }
   out.push('</svg>');
-  return { svg: out.join(''), streams, W, H };
+  return { svg: out.join(''), streams, W, H, motion: mo, t0 };
 }
 
 /** stream table rows for the PFD */
@@ -689,8 +902,157 @@ export function streamRows(r) {
 }
 
 /** interactive PFD block: diagram + legend + stream table toggle + pause */
+// ------------------------------------------------------------------ one animation clock for the diagram
+/**
+ * Moves the design-driven parts of a PFD on one plant clock: plant time advances by `scale` plant seconds per screen
+ * second (TIME_SCALES). Stops when paused, when the diagram is off screen or the window hidden, and when the diagram
+ * is replaced; no CPU is used while stopped. onTick(t) reports the plant time (about 4 × per second).
+ */
+export function animatePFD(svg, mo, { scale = 600, t0 = 0, onTick } = {}) {
+  let T = scale,
+    t = t0,
+    playing = false,
+    visible = true,
+    raf = 0,
+    last = 0,
+    lastTick = 0;
+  const q = (sel) => [...svg.querySelectorAll(sel)];
+  const sedG = q('[data-anim="sed"]'),
+    flocG = q('[data-anim="floc"]'),
+    ctG = q('[data-anim="ct"]');
+  const fw = q('[data-fw]'),
+    fsf = q('[data-fs]'),
+    fdown = q('[data-fdown]'),
+    fair = q('[data-fair]'),
+    fwash = q('[data-fwash]');
+  const cwr = q('[data-lv="cwr"]'),
+    sup = q('[data-lv="supply"]');
+  const draw = () => {
+    if (mo.sed)
+      for (const g of sedG)
+        for (const c of g.children) {
+          const p = mo.sed.particles[+c.dataset.i];
+          if (!p) continue;
+          const s = sedXY(g.dataset.kind, mo.sed, p, t);
+          c.setAttribute('cx', fx(s.x));
+          c.setAttribute('cy', fx(s.y));
+          c.setAttribute('opacity', s.o);
+        }
+    if (mo.floc)
+      for (const g of flocG) {
+        const pts = flocPts(g.dataset.kind);
+        for (const c of g.children) {
+          const f = flocParticle(mo.floc, mo.floc.particles[+c.dataset.i] || { phase: 0 }, t);
+          const [x, y] = alongPath(pts, f.u);
+          c.setAttribute('cx', fx(x));
+          c.setAttribute('cy', fx(y));
+          c.setAttribute('r', (0.6 + 2.2 * f.size).toFixed(2));
+        }
+      }
+    if (mo.ct)
+      for (const g of ctG)
+        for (const c of g.children) {
+          const u = tracerAt(mo.ct, t, +c.dataset.ph);
+          const [x, y] = alongPath(CT_PATH, u);
+          c.setAttribute('cx', fx(x));
+          c.setAttribute('cy', fx(y));
+          c.setAttribute('opacity', (0.95 - 0.6 * u).toFixed(2));
+        }
+    if (mo.filt) {
+      const s = filterState(mo.filt, t);
+      const y = filtY(s.level);
+      fw.forEach((e) => (e.setAttribute('y', fx(y)), e.setAttribute('height', fx(FILT.media - y))));
+      fsf.forEach((e) => e.setAttribute('d', `M7,${fx(y)}h${CW - 14}`));
+      fdown.forEach((e) => e.setAttribute('opacity', s.phase === 'run' ? 1 : 0));
+      fair.forEach((e) => e.setAttribute('opacity', s.phase === 'air' ? 1 : 0));
+      fwash.forEach((e) => e.setAttribute('opacity', s.phase === 'wash' ? 1 : 0));
+    }
+    if (mo.cwr) cwr.forEach((e) => e.setAttribute('transform', lvTransform(CWR_BOX, lvScale(levelAt(mo.cwr, t)))));
+    if (mo.supply)
+      sup.forEach((e) => e.setAttribute('transform', lvTransform(SUP_BOX, lvScale(levelAt(mo.supply, t), 0.2))));
+  };
+  const frame = (now) => {
+    raf = 0;
+    if (!svg.isConnected) return dispose();
+    const dt = last ? Math.min(0.1, (now - last) / 1000) : 0;
+    last = now;
+    t += dt * T;
+    draw();
+    if (now - lastTick > 250) {
+      lastTick = now;
+      onTick?.(t);
+    }
+    if (playing && visible && !document.hidden) raf = requestAnimationFrame(frame);
+  };
+  const run = () => {
+    if (!raf && playing && visible && !document.hidden && svg.isConnected) {
+      last = 0;
+      raf = requestAnimationFrame(frame);
+    }
+  };
+  const io =
+    typeof IntersectionObserver !== 'undefined'
+      ? new IntersectionObserver((es) => {
+          visible = es.some((e) => e.isIntersecting);
+          visible ? run() : null;
+        })
+      : null;
+  io?.observe(svg);
+  const onVis = () => run();
+  document.addEventListener('visibilitychange', onVis);
+  function dispose() {
+    playing = false;
+    if (raf) cancelAnimationFrame(raf);
+    raf = 0;
+    io?.disconnect();
+    document.removeEventListener('visibilitychange', onVis);
+  }
+  draw();
+  onTick?.(t);
+  return {
+    play() {
+      playing = true;
+      svg.classList.remove('pf-paused');
+      run();
+    },
+    pause() {
+      playing = false;
+      svg.classList.add('pf-paused');
+    },
+    /** move the plant clock by dt plant seconds (step) */
+    step(dt) {
+      t = Math.max(0, t + dt);
+      draw();
+      onTick?.(t);
+    },
+    replay() {
+      t = 0;
+      draw();
+      onTick?.(t);
+    },
+    setScale(k) {
+      T = k;
+    },
+    get time() {
+      return t;
+    },
+    get playing() {
+      return playing;
+    },
+    dispose,
+  };
+}
+
+/** reduced motion: the setting (Settings → Appearance), or Windows' "Show animations" off when it is on Auto */
+export const reducedMotion = () =>
+  store.settings.motion === 'reduce' ||
+  (store.settings.motion !== 'full' && !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+
 export function pfdBlock(r, { streamsOpen = false } = {}) {
-  const { svg, streams } = pfdSVG(r, { interactive: true });
+  const { svg, streams, motion, t0 } = pfdSVG(r, {
+    interactive: true,
+    quality: store.settings.animQuality || 'medium',
+  });
   const box = h('div', { class: 'pfd2' });
   const fig = h('div', { class: 'pfd2-fig', html: svg });
   fig.addEventListener('click', (e) => {
@@ -730,20 +1092,50 @@ export function pfdBlock(r, { streamsOpen = false } = {}) {
     ),
   );
   const tWrap = h('div', { class: 'pfd2-tbl', style: { display: streamsOpen ? '' : 'none' } }, tbl);
-  let paused = false;
-  const pauseBtn = h(
-    'button',
-    {
-      class: 'btn sm ghost',
-      onclick: () => {
-        paused = !paused;
-        fig.querySelector('svg')?.classList.toggle('pf-paused', paused);
-        pauseBtn.lastChild.textContent = paused ? 'Animate' : 'Pause';
-        pauseBtn.firstChild.replaceWith(icon(paused ? 'play' : 'pause'));
-      },
-    },
-    icon('pause'),
-    'Pause',
+  // ---- one plant clock: time scale, pause, step, replay
+  const reduce = reducedMotion();
+  const scale = TIME_SCALES.some((s) => s.k === store.settings.timeScale) ? store.settings.timeScale : 600;
+  const clock = h('span', { class: 'pf-clock', title: 'Plant time of the animation' });
+  const anim = animatePFD(fig.querySelector('svg'), motion, {
+    scale,
+    t0: reduce ? t0 : 0,
+    onTick: (t) => (clock.textContent = `Plant time ${clockText(t)}`),
+  });
+  const playBtn = h('button', { class: 'btn sm ghost', title: 'Play or pause the animation' });
+  const setPlay = (on) => {
+    on ? anim.play() : anim.pause();
+    playBtn.replaceChildren(icon(on ? 'pause' : 'play'), on ? 'Pause' : 'Play');
+  };
+  playBtn.onclick = () => setPlay(!anim.playing);
+  setPlay(!reduce);
+  const scaleSel = h(
+    'select',
+    { class: 'pf-scale', title: 'Time scale – the same for every unit', 'aria-label': 'Time scale' },
+    TIME_SCALES.map((s) => h('option', { value: String(s.k), selected: s.k === scale ? true : null }, s.label)),
+  );
+  scaleSel.onchange = () => {
+    store.settings.timeScale = +scaleSel.value;
+    saveSettings();
+    anim.setScale(+scaleSel.value);
+  };
+  const controls = h(
+    'span',
+    { class: 'pf-ctl' },
+    playBtn,
+    h(
+      'button',
+      { class: 'btn sm ghost', title: 'Move the plant clock on by one hour', onclick: () => anim.step(3600) },
+      icon('chevronRight'),
+      '1 h',
+    ),
+    h(
+      'button',
+      { class: 'btn sm ghost', title: 'Back to the start of day 1', onclick: () => anim.replay() },
+      icon('reset'),
+      'Replay',
+    ),
+    scaleSel,
+    clock,
   );
   const legend = h(
     'div',
@@ -775,9 +1167,19 @@ export function pfdBlock(r, { streamsOpen = false } = {}) {
         icon('table'),
         'Stream table',
       ),
-      pauseBtn,
     ),
   );
-  box.append(fig, legend, tWrap);
+  const note = h(
+    'div',
+    { class: 'pfd2-note small muted' },
+    reduce ? 'Reduced motion: still picture (Settings → Appearance). Use 1 h to move the plant clock. ' : '',
+    'Timed by the design: settling and carry-over, floc growth, filter level rise and backwash, contact time, reservoir levels. ',
+    h(
+      'span',
+      { title: 'Too fast to show at the time scale – drawn slower than real' },
+      'Illustrative (not to time scale): pipe flow, pumps, mixers.',
+    ),
+  );
+  box.append(fig, h('div', { class: 'pfd2-bar' }, controls), legend, note, tWrap);
   return box;
 }

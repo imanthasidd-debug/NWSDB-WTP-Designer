@@ -2018,13 +2018,73 @@ export const settings = {
         ),
       ),
     );
+    const seg = (opts, cur, set) =>
+      h(
+        'div',
+        { class: 'seg' },
+        opts.map(([k, l]) => h('button', { class: cur === k ? 'on' : '', onclick: () => set(k) }, l)),
+      );
     const designer = h('input', { type: 'text', value: s.designer || '', placeholder: 'Name used for new projects' });
     designer.addEventListener('input', () => {
       s.designer = designer.value;
       saveSettings();
     });
     return [
-      card('Appearance', h('div', { class: 'field' }, h('label', null, 'Theme'), theme)),
+      card(
+        'Appearance',
+        h(
+          'div',
+          null,
+          h('div', { class: 'field' }, h('label', null, 'Theme'), theme),
+          h(
+            'div',
+            { class: 'field' },
+            h('label', null, 'Motion'),
+            seg(
+              [
+                ['auto', 'Auto (Windows)'],
+                ['reduce', 'Reduced'],
+                ['full', 'Full'],
+              ],
+              s.motion || 'auto',
+              (v) => {
+                s.motion = v;
+                saveSettings();
+                window.dispatchEvent(new Event('wtp-theme'));
+                navigate('settings');
+              },
+            ),
+            h(
+              'div',
+              { class: 'small muted' },
+              'Reduced: no animations or page transitions – the animated plant shows a still picture with its values.',
+            ),
+          ),
+          h(
+            'div',
+            { class: 'field' },
+            h('label', null, 'Animation quality'),
+            seg(
+              [
+                ['low', 'Low'],
+                ['medium', 'Medium'],
+                ['high', 'High'],
+              ],
+              s.animQuality || 'medium',
+              (v) => {
+                s.animQuality = v;
+                saveSettings();
+                navigate('settings');
+              },
+            ),
+            h(
+              'div',
+              { class: 'small muted' },
+              'Number of moving particles in the animated plant. Use Low on older PCs.',
+            ),
+          ),
+        ),
+      ),
       card(
         'Defaults',
         h(

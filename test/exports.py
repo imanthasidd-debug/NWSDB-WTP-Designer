@@ -32,7 +32,7 @@ async def main():
         png = await dl(lambda: pg.locator('.card', has_text='Sedimentation tanks – plan').locator("button:has-text('PNG')").click())
         print('png bytes:', os.path.getsize(png))
         # re-open saved project through the file input fallback
-        await pg.evaluate("document.querySelector('.titlebar .tb-btn').click()"); await pg.wait_for_timeout(200)
+        await pg.evaluate("[...document.querySelectorAll('.titlebar .tb-btn')].find(b => b.textContent.includes('File')).click()"); await pg.wait_for_timeout(200)
         async with pg.expect_file_chooser() as fc:
             await pg.click(".menu .mi:has-text('Open')")
             if await pg.locator('.modal').count(): await pg.click(".modal button:has-text(\"Don't save\")")

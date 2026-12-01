@@ -10,8 +10,13 @@ import { calcSheet, checksTable, notes, saveFile } from './results.js';
 import { SAMPLES } from './samples.js';
 import {
   autosaveNow,
+  canGoBack,
+  canGoForward,
   emitAll,
+  goBack,
+  goForward,
   loadAutosave,
+  recompute,
   markSaved,
   navigate,
   normalise,
@@ -33,6 +38,8 @@ import { compareIssued } from '../engine/chain.js';
 import { RATES } from '../core/ratebook.js';
 import { VERSION } from './version.js';
 import { runSelfTest } from './selftest.js';
+import { openPalette } from './palette.js';
+import { groupsOf } from './draw/views.js';
 
 const isElectron = !!window.wtp;
 let els = {};
@@ -47,6 +54,10 @@ function applyTheme() {
         : 'light'
       : store.settings.theme;
   document.documentElement.dataset.theme = t;
+  // motion: Settings → Appearance (Auto follows Windows "Show animations in Windows")
+  const m = store.settings.motion || 'auto';
+  const reduce = m === 'reduce' || (m === 'auto' && matchMedia('(prefers-reduced-motion: reduce)').matches);
+  document.documentElement.dataset.motion = reduce ? 'reduce' : 'full';
   window.wtp?.setTheme?.(t);
   if (els.logo) els.logo.innerHTML = emblemImg(28); // the organisation logo is fixed – it cannot be replaced
 }
@@ -394,6 +405,16 @@ function buildShell(root) {
     { class: 'titlebar' },
     h('div', { class: 'brand' }, els.logo, h('span', null, 'NWSDB'), h('small', null, 'WTP Designer')),
     h('span', { class: 'sep' }),
+    (els.back = h(
+      'button',
+      { class: 'tb-btn', title: 'Back (Alt+←)', 'aria-label': 'Back', onclick: goBack },
+      icon('chevronRight', 'flipx'),
+    )),
+    (els.fwd = h(
+      'button',
+      { class: 'tb-btn', title: 'Forward (Alt+→)', 'aria-label': 'Forward', onclick: goForward },
+      icon('chevronRight'),
+    )),
     fileBtn,
     h('button', { class: 'tb-btn', title: 'Save (Ctrl+S)', onclick: () => saveProject() }, icon('save')),
     els.undo,
@@ -401,6 +422,13 @@ function buildShell(root) {
     h('span', { class: 'sep' }),
     h('div', { class: 'proj' }, icon('droplets'), els.pname, els.dirty),
     h('div', { class: 'spacer' }),
+    h(
+      'button',
+      { class: 'tb-search', title: 'Go to a page, drawing or command (Ctrl+K)', onclick: () => showPalette() },
+      icon('search'),
+      h('span', null, 'Search'),
+      h('span', { class: 'kbd' }, 'Ctrl+K'),
+    ),
     edition.trial
       ? (els.chip = h(
           'button',
@@ -525,6 +553,9 @@ function renderMain() {
   const page = PAGES.find((p) => p.id === store.page) || PAGES[0];
   const r = store.results;
   const keepScroll = current?.page?.id === page.id && current.body ? current.body.scrollTop : 0;
+  const entering = current?.page?.id !== page.id; // a new page fades in; a refresh of the same page does not
+  if (els.back) els.back.disabled = !canGoBack();
+  if (els.fwd) els.fwd.disabled = !canGoForward();
   clear(els.main);
   const idx = PAGES.indexOf(page);
   const prev = PAGES[idx - 1],
@@ -555,7 +586,7 @@ function renderMain() {
           'button',
           { class: 'btn ghost sm', title: prev.title, onclick: () => navigate(prev.id) },
           icon('chevronRight', 'flip'),
-          'Back',
+          'Previous',
         )
       : null,
     next
@@ -574,11 +605,25 @@ function renderMain() {
       'div',
       { class: 'page-h' },
       h('div', { class: 'pi' }, icon(page.icon)),
-      h('div', null, h('h1', null, page.title), h('div', { class: 'sub' }, page.sub || '')),
+      h(
+        'div',
+        null,
+        h(
+          'div',
+          { class: 'crumbs' },
+          h('span', null, store.project?.inputs?.setup?.name || 'Project'),
+          h('span', { class: 'cr-sep' }, '›'),
+          h('span', null, page.group || ''),
+          h('span', { class: 'cr-sep' }, '›'),
+          h('span', { class: 'cr-here' }, page.title),
+        ),
+        h('h1', null, page.title),
+        h('div', { class: 'sub' }, page.sub || ''),
+      ),
       actions,
     ),
   );
-  const body = h('div', { class: 'page-b' });
+  const body = h('div', { class: 'page-b' + (entering ? ' enter' : '') });
   els.main.append(body);
   current = { page, body };
   if (page.renderFull) {
@@ -786,7 +831,22 @@ window.addEventListener('wtp-action', (e) => {
 // ------------------------------------------------------------------ keyboard
 function onKey(e) {
   const k = e.key.toLowerCase();
+  if (e.key === 'F5') {
+    e.preventDefault();
+    recalcNow();
+    return;
+  }
+  if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+    e.preventDefault();
+    e.key === 'ArrowLeft' ? goBack() : goForward();
+    return;
+  }
   if (!(e.ctrlKey || e.metaKey)) return;
+  if (k === 'k' || k === 'f') {
+    e.preventDefault();
+    showPalette();
+    return;
+  }
   const inField = ['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName);
   if (k === 's') {
     e.preventDefault();
@@ -872,6 +932,67 @@ function installDrop() {
   });
 }
 
+/** F5: calculate the whole plant again now */
+function recalcNow() {
+  recompute();
+  emitAll();
+  toast(`Recalculated in ${fmt(store.calcMs, 0)} ms`, 'info');
+}
+
+/** everything the command palette can go to or do */
+async function paletteItems() {
+  const items = [];
+  const add = (group, label, action, o = {}) => items.push({ group, label, action, ...o });
+  for (const p of PAGES)
+    add('Pages', p.title, () => navigate(p.id), { hint: p.group, icon: p.icon, keys: p.sub, top: true });
+  try {
+    for (const g of groupsOf(store.results))
+      if (g.page)
+        add('Drawings', `Drawings – ${g.title}`, () => navigate(g.page), {
+          hint: `${g.views.length} views`,
+          icon: 'pen',
+          keys: g.views.map((v) => v.label).join(' '),
+        });
+  } catch {
+    /* drawings unavailable */
+  }
+  const cmd = (label, action, o) => add('Commands', label, action, { icon: 'sparkles', top: true, ...o });
+  cmd('Save', () => saveProject(), { kbd: 'Ctrl+S', icon: 'save' });
+  cmd('Save as…', () => saveProject(true), { kbd: 'Ctrl+Shift+S', icon: 'save' });
+  cmd('Open…', () => openProj(), { kbd: 'Ctrl+O', icon: 'open' });
+  cmd('New project', () => newProj(), { kbd: 'Ctrl+N', icon: 'newfile' });
+  cmd('Recalculate', recalcNow, { kbd: 'F5', icon: 'reset' });
+  cmd('Undo', undo, { kbd: 'Ctrl+Z', icon: 'undo' });
+  cmd('Redo', redo, { kbd: 'Ctrl+Y', icon: 'redo' });
+  cmd('Export Excel workbook', exportExcel, { kbd: 'Ctrl+E', icon: 'sheet' });
+  cmd('Design report and drawing pack', () => navigate('report'), { kbd: 'Ctrl+P', icon: 'file' });
+  if (isElectron && window.wtp.listBackups) cmd('Restore a backup…', backupsDialog, { icon: 'undo', top: false });
+  cmd(
+    'Switch light / dark theme',
+    () => {
+      store.settings.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+      saveSettings();
+      applyTheme();
+      emitAll();
+    },
+    { icon: 'moon', top: false },
+  );
+  for (const s of SAMPLES)
+    add('Samples', `Sample: ${s.title}`, () => newProj(s), { icon: 'sparkles', hint: 'open sample project' });
+  if (isElectron && window.wtp.recentProjects) {
+    try {
+      for (const f of (await window.wtp.recentProjects()) || [])
+        add('Recent projects', f.name, () => openRecent(f.path), { hint: f.folder, icon: 'open', top: true });
+    } catch {
+      /* none */
+    }
+  }
+  return items;
+}
+async function showPalette() {
+  openPalette(await paletteItems());
+}
+
 // ------------------------------------------------------------------ boot
 export async function boot(root) {
   installErrorLog();
@@ -938,6 +1059,13 @@ export async function boot(root) {
   renderStatus();
   renderMain();
   document.addEventListener('keydown', onKey);
+  // mouse side buttons: back / forward
+  window.addEventListener('mouseup', (e) => {
+    if (e.button === 3 || e.button === 4) {
+      e.preventDefault();
+      e.button === 3 ? goBack() : goForward();
+    }
+  });
   // a project double-clicked in Explorer while the program is open: ask to save the open project first
   window.wtp?.onOpenFile?.(async (f) => {
     if (await confirmDiscard()) loadText(f.content, f.path);

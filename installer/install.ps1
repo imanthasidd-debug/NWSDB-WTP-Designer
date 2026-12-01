@@ -5,7 +5,7 @@
 param([switch]$Quiet, [switch]$NoLaunch, [switch]$NoDesktopIcon)
 $ErrorActionPreference = 'Stop'
 $AppName  = 'NWSDB WTP Designer'
-$Version  = '1.12.0' # replaced by scripts/package-win.sh with the version of package.json
+$Version  = '1.13.0' # replaced by scripts/package-win.sh with the version of package.json
 $Src      = Join-Path $PSScriptRoot $AppName
 $Dest     = Join-Path $env:LOCALAPPDATA "Programs\$AppName"
 $Exe      = Join-Path $Dest "$AppName.exe"
