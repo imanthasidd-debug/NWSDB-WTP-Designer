@@ -2057,7 +2057,7 @@ export const settings = {
             h(
               'div',
               { class: 'small muted' },
-              'Reduced: no animations or page transitions – the animated plant shows a still picture with its values.',
+              'Reduced: no animations or page transitions – the animated plant shows a still picture with its values; the 3D plant stands still and jumps between views.',
             ),
           ),
           h(
@@ -2080,7 +2080,7 @@ export const settings = {
             h(
               'div',
               { class: 'small muted' },
-              'Number of moving particles in the animated plant. Use Low on older PCs.',
+              'Number of moving particles in the animated plant, and the sharpness and shadows of the 3D plant. Use Low on older PCs.',
             ),
           ),
         ),
@@ -2102,7 +2102,7 @@ export const settings = {
           null,
           h('div', {
             class: 'small',
-            html: `<div class="about-logo" style="margin-bottom:10px">${bannerImg(56)}</div><br><b>NWSDB WTP Designer</b> v${VERSION} – conventional water treatment plant design suite for the National Water Supply &amp; Drainage Board, Sri Lanka.<br><span class="dev-credit">${CREDIT}</span><br>The design references and rates used are listed under Help &amp; methods.<br>Built with Electron, d3 (ISC), KaTeX (MIT), JSZip (MIT) and Lucide icons (ISC).<br>Calculation engine: ${f2(store.calcMs)} ms per full plant recalculation.${edition.licensed ? `<br><b>Licensed</b>${edition.licensee ? ' to ' + edition.licensee : ''} (machine ${edition.machineId}).` : ''}${edition.trial ? `<br><b>Trial version</b> – ${edition.expired ? 'ended (restricted mode)' : `${edition.daysLeft} day(s) left`}${edition.ends ? `, ends ${fmtDate(edition.ends)}` : ''}. Reports and drawings are marked “Trial version – not for issue”.` : ''}`,
+            html: `<div class="about-logo" style="margin-bottom:10px">${bannerImg(56)}</div><br><b>NWSDB WTP Designer</b> v${VERSION} – conventional water treatment plant design suite for the National Water Supply &amp; Drainage Board, Sri Lanka.<br><span class="dev-credit">${CREDIT}</span><br>The design references and rates used are listed under Help &amp; methods.<br>Built with Electron, three.js (MIT), d3 (ISC), KaTeX (MIT), JSZip (MIT) and Lucide icons (ISC).<br>Calculation engine: ${f2(store.calcMs)} ms per full plant recalculation.${edition.licensed ? `<br><b>Licensed</b>${edition.licensee ? ' to ' + edition.licensee : ''} (machine ${edition.machineId}).` : ''}${edition.trial ? `<br><b>Trial version</b> – ${edition.expired ? 'ended (restricted mode)' : `${edition.daysLeft} day(s) left`}${edition.ends ? `, ends ${fmtDate(edition.ends)}` : ''}. Reports and drawings are marked “Trial version – not for issue”.` : ''}`,
           }),
           h(
             'div',

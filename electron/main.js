@@ -9,6 +9,9 @@ const files = require('./files.js');
 const ratepack = require('./ratepack.js');
 
 const APP_ID = 'lk.gov.nwsdb.wtpdesigner';
+// The live 3D plant on the dashboard needs WebGL: where the graphics driver is blocked, let Chromium fall back to its
+// software renderer (the app shows only its own local pages).
+app.commandLine.appendSwitch('enable-unsafe-swiftshader');
 const TRIAL_DAYS = 0; // 0 = full edition; scripts/package-win.sh sets the number of days for the trial edition
 let trial = null; // licence / trial status of this run (trial edition only)
 const lic = () => require('./licence.js');

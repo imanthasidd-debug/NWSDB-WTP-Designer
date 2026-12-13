@@ -4,6 +4,7 @@ import { fmt, fmtMoney } from '../../core/util.js';
 import { worstStatus } from '../../core/calc.js';
 import { h, icon } from '../dom.js';
 import { pfdBlock } from '../draw/pfd.js';
+import { plantHero } from '../live3d/viewer.js';
 import { locate } from '../locate.js';
 import { bannerImg } from '../brand.js';
 import { impactSummary, waterPath } from '../chain.js';
@@ -361,6 +362,7 @@ export const dashboard = {
       );
     });
     return [
+      plantHero(r),
       hero,
       card('Design workflow', workflow(r), {
         sub: 'follow the steps left → right · every step feeds the next',

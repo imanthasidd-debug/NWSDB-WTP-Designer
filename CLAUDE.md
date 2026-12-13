@@ -27,7 +27,7 @@ version history.
 
 ## Commands
 ```
-npm install                      # devDependencies: d3, jszip, katex, esbuild, electron, electron-builder
+npm install                      # devDependencies: d3, jszip, katex, three, esbuild, electron, electron-builder
 npm run build                    # node build/build.mjs → dist/ (renderer bundle, CSS, KaTeX fonts, icons)
 npm start                        # build + run in Electron
 npm test                         # engine checks (hand calculations, D2/D3, rates) + old project files + scaling + built plants
@@ -36,7 +36,7 @@ npm run typecheck                # TypeScript checkJs of src/core and src/engine
 npm run format                   # Prettier (format:check in CI); data tables, CSS, HTML and Markdown are not formatted
 npm run check                    # lint + typecheck + format:check + test – what the GitHub "Checks" workflow runs first
 ```
-Test suites (`npm test` runs them all): `test/engine.test.mjs` (369 checks without the licence key),
+Test suites (`npm test` runs them all): `test/engine.test.mjs` (390 checks without the licence key; also the 3D plant's inputs `specOf` for every sample),
 `test/fixtures.test.mjs` (42 projects saved by v1.1.0–v1.9.0 must open, calculate without errors and match
 `test/fixtures/golden.json` – after an intended engine change review the printed differences, then run
 `node test/fixtures.test.mjs --update`; also the file format: migrations, newer files, results snapshot),
@@ -106,6 +106,13 @@ drawings, safe save on a Unicode path), exit 0 / 1; never writes crash recovery,
   buildings (cut away), `sheet.js` A3 sheet with the NWSDB title strip (one layout for SVG and DXF), `render.js`
   SVG, `dxf.js` DXF). Every structure's drawing set ends with
   its 3D view (`V('iso', …)`); append new views at the end so existing drawing numbers do not change.
+- `src/ui/live3d/` – live 3D plant at the top of the Dashboard (three.js, WebGL): `model.js` `specOf(r)` (the numbers the
+  model is built from; it is rebuilt only when this changes) + `buildPlant()` (geometry from `r.layout`, unit results and
+  `r.hyd` levels), `materials.js` (canvas textures, no image files), `viewer.js` (one persistent viewer, re-used on every
+  dashboard render; follows the `motion` / `animQuality` settings via `reducedMotion()`; recovers from a lost WebGL
+  context; falls back to `mount3D` without WebGL), `info.js` (info panel, steps, tour text, page per unit). Its motions
+  are illustrative (the timed physics is in `draw/pfd.js`). `electron/main.js` enables SwiftShader so blocked GPUs
+  still get WebGL.
 - `src/engine/worker.js` – calculation worker (built to `dist/engine.worker.js`). `store.js` sends delayed (typing)
   recalculations there and drops stale replies; immediate changes, undo/redo and project loads calculate on the
   screen thread, as does everything when a worker cannot start (browser from disk).
