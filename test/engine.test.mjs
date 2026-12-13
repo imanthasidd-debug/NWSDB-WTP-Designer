@@ -423,5 +423,22 @@ for (const route of ['conventional', 'direct', 'ssf']) for (const floc of ['hbaf
   const rr = computeAll(ss);
   ok(!rr.jartest.enabled && rr.omplan.ssf && rr.omplan.ssf.years > 1, 'slow sand plant: no jar test; scraping and re-sanding plan');
 }
+// ---- v1.9: dashboard 3D plant – the model's input numbers come from every sample's design, are serialisable and
+// stable (the viewer rebuilds the model only when they change)
+{
+  const { specOf } = await import('../src/ui/live3d/model.js');
+  for (const s of SAMPLES) {
+    const r = computeAll(s.build());
+    const sp = specOf(r);
+    ok(sp && sp.items.length === r.layout.items.length && sp.W === r.layout.siteW && sp.H === r.layout.siteH, `3D: sample ${s.id} gives a plant spec with every layout item`);
+    ok(['inlet', 'filt', 'cwr'].every((k) => sp.hyd[k] && sp.hyd[k].top > sp.hyd[k].wl), `3D: sample ${s.id} levels from the hydraulic profile (top above water)`);
+    ok(sp.filt?.type === r.filt.type && (!r.sed?.enabled || sp.sed?.type === r.sed.type), `3D: sample ${s.id} filter and clarifier types`);
+    ok(JSON.stringify(specOf(computeAll(s.build()))) === JSON.stringify(sp), `3D: sample ${s.id} spec is stable between recalculations`);
+  }
+  const p = SAMPLES.find((x) => x.id === 'wet').build();
+  const a = JSON.stringify(specOf(computeAll(p)));
+  p.inputs.sed = { ...(p.inputs.sed || {}), sor: 40 };
+  ok(JSON.stringify(specOf(computeAll(p))) !== a, '3D: a change to the sedimentation design changes the spec (model rebuilt)');
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

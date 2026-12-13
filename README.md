@@ -7,6 +7,29 @@ storage & pumping → residuals → hydraulic profile → site layout → power 
 
 *For the National Water Supply & Drainage Board, Sri Lanka.*
 
+**Version 1.9 – live 3D plant on the dashboard**
+* The dashboard opens with an interactive, animated **3D model of your plant** (WebGL, works offline). It is built from
+  the design itself: the site layout places every structure, the unit designs give the number of streams, tanks,
+  baffles, filters, contact-tank passes and pumps, and the hydraulic profile sets the wall tops and water levels.
+  It is rebuilt when the plant changes and keeps your camera position while you work.
+* Water is **coloured by turbidity** at every stage (raw → coagulated → flocculated → settled → filtered → treated);
+  the *Monsoon* button shows the colours at peak raw-water turbidity. Flow particles move through channels, baffles
+  and contact-tank passes; sedimentation bridges, clarifier and thickener scrapers, DAF skimmers, paddle
+  flocculators and mixers turn; each rapid gravity filter is **backwashed in turn** (drain, air scour, water wash,
+  refill); flow arrows on chemical, filtered and treated-water pipes; a delivery truck drives round the site.
+* All process types are drawn: river-bank well, weir, reservoir tower and tube-well intakes; cascade and tray
+  aerators; hydraulic-jump and mechanical rapid mixing; around-the-end, over-and-under and paddle flocculators;
+  rectangular, circular, tube-settler, DAF and roughing-filter clarification; rapid gravity (sand or dual media) and
+  slow sand filters; chlorine contact tank, covered reservoir, pump house, chemical and chlorine houses, lime silo,
+  wash-water tank, thickeners, drying beds, offices, workshop, substation, guard house and quarters.
+* Click (or hover) any structure for its key figures and design-check status, then **Open design** to go to its
+  page. Numbered process steps along the bottom fly the camera to each unit; labels and step numbers are coloured
+  by check status and update as you change the design.
+* **Guided tour**, auto-rotate, **day / night** (lit windows and street lamps), **X-ray** (see inside buildings and
+  the covered reservoir), labels and flow on/off, pause, reset view, compass, full screen and **Save picture (PNG)**.
+* Lowers its resolution, then its shadows, on slow computers; falls back to the canvas 3D view where WebGL is not
+  available. The design summary, workflow, process flow diagram, checks and charts follow below the model.
+
 **Version 1.8.2 – neutral presentation, fixed logo**
 * The splash screen, dashboard and page headers no longer display the names of the design manuals and rate book;
   library pages are renamed *Supply-system clauses*, *Treatment clauses* and *Cost rates*. Clause citations stay in
@@ -188,7 +211,7 @@ is listed in **Library → NWSDB Design Manual D2** and in a dedicated report ch
 
 ## Install on Windows 10 / 11
 
-1. Extract `NWSDB-WTP-Designer-1.8.2-win-x64.zip` (right-click → *Extract all*).
+1. Extract `NWSDB-WTP-Designer-1.9.0-win-x64.zip` (right-click → *Extract all*).
 2. Double-click **Install.cmd**. The app is installed for the current user (no administrator rights), with Start-menu and
    desktop shortcuts and the `.wtpd` project-file association. Uninstall from *Settings → Apps*.
 3. Or run it without installing: open the `NWSDB WTP Designer` folder and double-click `NWSDB WTP Designer.exe`.
@@ -238,11 +261,12 @@ with jar tests and pilot data. The tool supports, and does not replace, the judg
 src/core      water chemistry & properties, criteria library, SLS 614, Sri Lanka data, NWSDB D2 (d2.js) and D3 (d3.js) tables, calc logger
 src/engine    one pure module per design step + index.js (dependency-ordered computeAll)
 src/ui        shell, schema-driven forms, d3 charts, drawing engine (SVG + DXF), report & Excel writers, pages
+src/ui/live3d dashboard 3D plant (three.js): materials.js (procedural textures), model.js (geometry from the design), viewer.js, info.js
 electron      main process (file dialogs, PDF export, single instance, file association), secure preload bridge, licence.js (trial edition only: trial records, machine ID, licence keys)
 test          engine.test.mjs (hand-calculation checks), functional and screenshot tests
 ```
 
 * Run from source: `npm install` then `npm start` (Node 20+). Guidance for AI-assisted development: `CLAUDE.md`.
-* Engine tests: `npm test` (311 checks incl. specified capacity, design chain and impact ripple, D2 tables & formulae, D3 tables and annex design examples, CT tables, carbonate chemistry, continuity, every unit combination).
+* Engine tests: `npm test` (328 checks with the licence-key tests, 320 without, incl. specified capacity, design chain and impact ripple, D2 tables & formulae, D3 tables and annex design examples, CT tables, carbonate chemistry, continuity, every unit combination, the 3D model inputs of every sample).
 * **Building a signed installer:** `npm run dist` produces an NSIS installer and a portable EXE in `release/` with the
   application icon and `.wtpd` association embedded. Sign them with the NWSDB code-signing certificate if available.

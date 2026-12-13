@@ -24,10 +24,10 @@ version history.
 
 ## Commands
 ```
-npm install                      # devDependencies: d3, jszip, katex, esbuild, electron, electron-builder
+npm install                      # devDependencies: d3, jszip, katex, three, esbuild, electron, electron-builder
 npm run build                    # node build/build.mjs → dist/ (renderer bundle, CSS, KaTeX fonts, icons)
 npm start                        # build + run in Electron
-npm test                         # node test/engine.test.mjs – 311 engine checks (hand calculations, D2/D3, rates)
+npm test                         # node test/engine.test.mjs – 320 engine checks (hand calculations, D2/D3, rates, 3D model inputs; 328 with the licence key)
 ```
 Optional checks (need Playwright + Chromium, run `npm run build` first):
 ```
@@ -57,6 +57,10 @@ Each edition takes ~2 min; run them as separate commands. Release ZIPs (~160 MB)
   `layout: 'full'` + `renderFull()`), store/undo/autosave (`store.js`), report (`report.js`), Excel (`xlsx.js`),
   O&M manual (`ommanual.js`), drawings in `src/ui/draw/` (`units.js` primitives, `views.js` `drawingGroups(r)`,
   `iso.js`/`view3d.js` 3D, `sheet.js` A3 title block, `render.js` SVG + DXF).
+- `src/ui/live3d/` – live 3D plant at the top of the Dashboard (three.js, WebGL): `model.js` `specOf(r)` (the numbers the
+  model is built from; it is rebuilt only when this changes) + `buildPlant()` (geometry from `r.layout`, unit results and
+  `r.hyd` levels), `materials.js` (canvas textures, no image files), `viewer.js` (one persistent viewer, re-used on every
+  dashboard render; falls back to `mount3D` without WebGL), `info.js` (info panel, steps, tour text, page per unit).
 - `electron/` – `main.js` (window, file dialogs, PDF via `printToPDF`, IPC), `preload.js` (`window.wtp` bridge),
   `licence.js` (trial edition only: trial records, machine ID, Ed25519 licence keys).
 - `src/ui/edition.js` – full / trial / restricted / licensed behaviour in the renderer (`canEdit`, `canExport`,

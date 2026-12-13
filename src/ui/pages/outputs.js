@@ -10,6 +10,7 @@ import { basisSwitch, ringGauge } from '../widgets.js';
 import { card, chartCard, checksTable, kpis, notes, statusBadge, table } from '../results.js';
 import { navigate, store } from '../store.js';
 import { PAGES } from './registry.js';
+import { plantHero } from '../live3d/viewer.js';
 
 const f0 = (v) => fmt(v, 0), f1 = (v) => fmt(v, 1), f2 = (v) => fmt(v, 2);
 
@@ -66,7 +67,7 @@ export const dashboard = {
     const d = r.demand;
     const sum = r.summary;
     const hero = h('div', { class: 'dash-hero' },
-      h('div', { class: 'dh-brand' }, h('div', { class: 'dh-logo', html: bannerImg(46) }), h('div', { class: 'dh-credit' }, h('b', null, 'WTP Designer v1.8'))),
+      h('div', { class: 'dh-brand' }, h('div', { class: 'dh-logo', html: bannerImg(46) }), h('div', { class: 'dh-credit' }, h('b', null, 'WTP Designer v1.9'))),
       h('div', { class: 'dh-main' },
         h('div', { class: 'dh-name' }, s.name || 'Untitled project'),
         h('div', { class: 'dh-meta' }, [s.code, s.district ? s.district + ' District' : '', s.source || s.sourceType, s.client].filter(Boolean).join(' · ')),
@@ -113,6 +114,7 @@ export const dashboard = {
       return h('div', { class: 'mrow', onclick: () => navigate(p.id) }, h('span', { class: 'dot ' + st }), icon(p.icon), h('span', null, p.title), h('span', { class: 'mk' }, enabled ? keyResult(p.id, r) : 'not in train'));
     });
     return [
+      plantHero(r),
       hero,
       card('Design workflow', workflow(r), { sub: 'follow the steps left → right · every step feeds the next', flush: true }),
       card('Your plant – live process flow', pfdBlock(r), { sub: 'water coloured by turbidity · click any unit, chemical or stream to open its design' }),
@@ -126,7 +128,7 @@ export const dashboard = {
         h('div', null,
           chartCard('Turbidity through the treatment train', turbidityTrainChart(r)),
           chartCard('Multi-barrier pathogen protection', logCreditChart(r), { sub: 'log credits vs USEPA requirement' }))),
-      h('div', { class: 'dash-foot' }, h('div', { html: bannerImg(26) }), h('span', null, 'NWSDB WTP Designer v1.8'), h('span', { class: 'muted' }, 'Conventional water treatment plant design suite')),
+      h('div', { class: 'dash-foot' }, h('div', { html: bannerImg(26) }), h('span', null, 'NWSDB WTP Designer v1.9'), h('span', { class: 'muted' }, 'Conventional water treatment plant design suite')),
     ];
   },
 };
