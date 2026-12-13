@@ -36,6 +36,12 @@ storage & pumping → residuals → hydraulic profile → site layout → power 
   computers, falls back to the canvas 3D view where WebGL is not available, and comes back by itself if the graphics
   card is reset (driver update, sleep). Where the graphics driver is blocked, the program uses Chromium's software
   renderer for the 3D view.
+* **1.14.1** – the 3D plant and the design summary (capacity, basis, buttons and check rings) now sit **side by side
+  on one screen**; on narrow windows the summary goes below. The 3D view **opens zoomed in on the treatment units**,
+  from the inlet to the treated-water pump house, framed to the size of the window; *Reset view* returns there.
+  On PCs without graphics acceleration the 3D view draws fewer frames, draws only when something moves, and waits
+  while a report or export is made, so typing, calculations and exports stay quick. Windows: one-file installer
+  `NWSDB-WTP-Designer-1.14.1-Setup.exe` (and the 30-day trial Setup) besides the ZIPs.
 
 **Version 1.13 – animated plant driven by the design, faster navigation**
 * **The animated plant shows the real process, from the design results**, on one plant clock with one time scale for

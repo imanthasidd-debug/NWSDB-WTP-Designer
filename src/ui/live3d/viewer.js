@@ -68,6 +68,9 @@ function turbColor(ntu) {
   return ca.clone().lerp(cb, clamp((x - a) / (b - a), 0, 1));
 }
 const STATUS = { ok: 'Checks pass', warn: 'Review', fail: 'Fails a check', na: 'No checks' };
+// the treatment units the opening view is framed on (inlet → treated-water pump house)
+const FOCUS = new Set(['inlet', 'floc', 'sed', 'filt', 'ct', 'cwr', 'twp']);
+const HOME_DIR = new THREE.Vector3(0.2, 0.66, 1).normalize(); // from the south-east, about 33° above the ground
 const LOST = 'The graphics card was reset. The 3D view comes back in a moment.';
 
 const SKY_VS = `varying vec3 vDir; void main() { vDir = position; vec4 p = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position = p.xyww; }`;
@@ -112,6 +115,18 @@ function cloudTexture() {
 function createViewer() {
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
   if (!renderer.getContext()) throw new Error('no WebGL context');
+  // software graphics (no working graphics card / blocked driver): every frame drawn holds up the whole program
+  const softGL = (() => {
+    try {
+      const gl = renderer.getContext(),
+        dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      return /swiftshader|llvmpipe|softpipe|software|basic render/i.test(
+        String(gl.getParameter(dbg ? dbg.UNMASKED_RENDERER_WEBGL : gl.RENDERER)),
+      );
+    } catch {
+      return false;
+    }
+  })();
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 0.98;
@@ -385,6 +400,10 @@ function createViewer() {
   controls.screenSpacePanning = false;
   controls.zoomToCursor = true;
   controls.autoRotateSpeed = 0.45;
+  // anything done in the 3D view (toolbar, steps, info panel, picking) or a camera move: draw the next frame
+  const touch = () => (state.dirty = true);
+  for (const ev of ['pointerdown', 'click', 'keydown', 'wheel']) el.addEventListener(ev, touch, true);
+  controls.addEventListener('change', touch);
   controls.addEventListener('start', () => {
     state.userMoved = true;
     anim.fly = null;
@@ -428,6 +447,14 @@ function createViewer() {
     lost: false,
     reduced: null,
     quality: '',
+    pending: false,
+    dirty: true,
+    needHome: '',
+    focus: null,
+    cost: 0,
+    drawnAt: 0,
+    lastDraw: 0,
+    controlsMoving: false,
   };
   const anim = { fly: null };
   const LBL = new Map();
@@ -435,6 +462,15 @@ function createViewer() {
   // ---------------------------------------------------------------- build / update
   function update(r) {
     state.r = r;
+    state.pending = true;
+    state.dirty = true;
+    start();
+  }
+  // bring the model up to date with the design (called from the next frame, so the dashboard shows first)
+  function sync() {
+    state.pending = false;
+    const r = state.r;
+    if (!r) return;
     applySettings();
     const spec = specOf(r);
     const sig = spec ? JSON.stringify(spec) : '';
@@ -453,7 +489,6 @@ function createViewer() {
     refreshSteps();
     refreshLabels();
     if (state.sel) showInfo(state.sel);
-    start();
   }
   function rebuild(spec) {
     const first = !state.plant,
@@ -500,23 +535,23 @@ function createViewer() {
     sc.far = 600 + R * 2;
     sc.updateProjectionMatrix();
     sun.shadow.needsUpdate = true;
-    // home view: from the south-east, the process line running left to right
+    // the whole site sets how far out you can zoom and the fog; the home view frames the treatment units
     const bb = new THREE.Box3();
     for (const u of state.units) if (u.key !== 'tower') bb.union(u.box);
-    const bc = bb.getCenter(new THREE.Vector3()),
-      bs = bb.getSize(new THREE.Vector3());
+    const bs = bb.getSize(new THREE.Vector3());
     const D = Math.max(bs.x, bs.z * 1.6) * 0.9 + 24;
-    state.home = {
-      pos: new THREE.Vector3(bc.x + bs.x * 0.1, D * 0.45, bc.z + bs.z * 0.42 + D * 0.74),
-      target: new THREE.Vector3(bc.x - bs.x * 0.05, 0, bc.z - bs.z * 0.06),
-    };
+    const focus = new THREE.Box3();
+    const core = state.units.filter((u) => FOCUS.has(u.key));
+    for (const u of core.length >= 2 ? core : state.units.filter((u) => u.key !== 'tower')) focus.union(u.box);
+    state.focus = focus.expandByScalar(3);
+    state.home = homeView();
     controls.maxDistance = D * 4;
     state.bounds = { x: W / 2 + 120, z: H / 2 + 120 };
     scene.fog.near = D * 1.7;
     scene.fog.far = D * 1.7 + 3000;
     buildLabels();
-    if (first) intro();
-    else if (newProject) flyHome(1.6);
+    if (first) state.needHome = 'intro';
+    else if (newProject) state.needHome = 'fly';
     else if (selKey && unitBy(selKey)) select(unitBy(selKey));
   }
   function recolor() {
@@ -793,6 +828,7 @@ function createViewer() {
     mesh.position.set((b.min.x + b.max.x) / 2, Math.max(0.2, b.min.y + 0.2), (b.min.z + b.max.z) / 2);
   }
   function setHover(u) {
+    if (u !== state.hover) state.dirty = true;
     state.hover = u;
     canvas.style.cursor = u ? 'pointer' : '';
     hoverFrame.visible = !!u && u !== state.sel;
@@ -878,6 +914,38 @@ function createViewer() {
     const tgt = c.clone();
     tgt.y = b.min.y + sz.y * 0.3;
     flyCam(pos, tgt, dur);
+  }
+  // home view: the treatment units seen from the south-east, as close as the 3D view's shape allows (clear of the
+  // panel at the top and the steps at the bottom)
+  function homeView() {
+    const b = state.focus;
+    if (!b || b.isEmpty()) return state.home;
+    const c = b.getCenter(new THREE.Vector3());
+    c.y = Math.min(c.y, 2);
+    const cam = camera.clone();
+    if (W && H) cam.aspect = W / H;
+    cam.updateProjectionMatrix();
+    const pts = [];
+    for (const x of [b.min.x, b.max.x])
+      for (const y of [b.min.y, b.max.y]) for (const z of [b.min.z, b.max.z]) pts.push(new THREE.Vector3(x, y, z));
+    const v = new THREE.Vector3();
+    const fits = (d) => {
+      cam.position.copy(c).addScaledVector(HOME_DIR, d);
+      cam.lookAt(c);
+      cam.updateMatrixWorld();
+      return pts.every((p) => {
+        v.copy(p).project(cam);
+        return Math.abs(v.x) < 0.92 && v.y < 0.66 && v.y > -0.7 && v.z < 1;
+      });
+    };
+    let lo = 8,
+      hi = 4000;
+    for (let i = 0; i < 26; i++) {
+      const m = (lo + hi) / 2;
+      if (fits(m)) hi = m;
+      else lo = m;
+    }
+    return { pos: c.clone().addScaledVector(HOME_DIR, hi), target: c };
   }
   function flyHome(dur = 1.8) {
     if (state.home) flyCam(state.home.pos.clone(), state.home.target.clone(), dur);
@@ -1071,6 +1139,8 @@ function createViewer() {
     renderer.setSize(w, hh, false);
     camera.aspect = w / hh;
     camera.updateProjectionMatrix();
+    if (state.focus) state.home = homeView();
+    state.dirty = true;
     el.classList.toggle('p3-narrow', w < 760);
     el.classList.toggle('p3-mid', w < 1180);
   };
@@ -1089,10 +1159,44 @@ function createViewer() {
       return;
     }
     state.raf = requestAnimationFrame(frame);
+    const now = performance.now();
+    // how long the last drawn frame held things up (on software graphics the screen copy waits for the drawing)
+    if (state.drawnAt) {
+      const c = now - state.drawnAt;
+      if (c < 1000) state.cost = state.cost ? state.cost * 0.7 + c * 0.3 : c;
+      state.drawnAt = 0;
+    }
+    // a report, export or other long job is running: leave the computer to it
+    if (document.querySelector('.busy-bg')) return;
+    // slow graphics: after a frame, wait twice as long as it held things up before drawing the next one, so the rest
+    // of the program (typing, calculations, exports) always gets half the time or more
+    if (state.cost > 50 && now - state.lastDraw < 2 * state.cost) return;
     resize();
     if (!W || !H) return;
-    const now = performance.now(),
-      dt = Math.min((now - state.last) / 1000, 0.1);
+    if (state.pending) sync();
+    if (state.needHome && state.home) {
+      if (state.needHome === 'intro') intro();
+      else flyHome(1.6);
+      state.needHome = '';
+    }
+    if (now - state.lastLive > 400) {
+      state.lastLive = now;
+      liveText();
+    }
+    // nothing moves and nothing changed: keep the picture on screen without drawing it again
+    const moving =
+      !state.paused ||
+      controls.autoRotate ||
+      anim.fly ||
+      state.tour ||
+      Math.abs(state.night - state.nightTarget) > 1e-3 ||
+      state.dirty;
+    if (!moving && !state.controlsMoving) {
+      state.last = now;
+      return;
+    }
+    state.dirty = false;
+    const dt = Math.min((now - state.last) / 1000, 0.1);
     state.last = now;
     if (!state.paused) state.t += dt;
     const t = state.t;
@@ -1122,7 +1226,7 @@ function createViewer() {
       tg.z = clamp(tg.z, -state.bounds.z, state.bounds.z);
       tg.y = clamp(tg.y, -2, 30);
     }
-    controls.update(dt);
+    state.controlsMoving = controls.update(dt); // still gliding after a drag or zoom
     // day / night
     if (Math.abs(state.night - state.nightTarget) > 1e-3) {
       state.night +=
@@ -1160,12 +1264,9 @@ function createViewer() {
     tmp.copy(controls.target).sub(camera.position);
     needle.style.transform = `rotate(${(-Math.atan2(tmp.x, -tmp.z) * 180) / Math.PI}deg)`;
     renderer.render(scene, camera);
+    state.lastDraw = state.drawnAt = now;
     placeLabels(W, H);
-    if (now - state.lastLive > 400) {
-      state.lastLive = now;
-      liveText();
-    }
-    quality(dt);
+    quality();
   }
   function applyLight(k) {
     applySky(k);
@@ -1207,7 +1308,12 @@ function createViewer() {
         anim.afterIntro = false;
       }
     }
-    const q = ['low', 'medium', 'high'].includes(store.settings?.animQuality) ? store.settings.animQuality : 'medium';
+    // software graphics: always the low setting (standard resolution, no shadows), so the program stays responsive
+    const q = softGL
+      ? 'low'
+      : ['low', 'medium', 'high'].includes(store.settings?.animQuality)
+        ? store.settings.animQuality
+        : 'medium';
     if (q !== state.quality) {
       const shadowsBefore = renderer.shadowMap.enabled;
       state.quality = q;
@@ -1224,10 +1330,10 @@ function createViewer() {
     }
   }
   // lower the resolution (and then the shadows) when the computer cannot keep up
-  function quality(dt) {
-    if (dt > 0.05) state.slow++;
-    else if (dt < 0.03) state.slow = Math.max(0, state.slow - 1);
-    if (state.slow > 60) {
+  function quality() {
+    if (state.cost > 45) state.slow++;
+    else if (state.cost < 25) state.slow = Math.max(0, state.slow - 1);
+    if (state.slow > 30) {
       state.slow = 0;
       if (pixelRatio > 1) {
         pixelRatio = 1;
