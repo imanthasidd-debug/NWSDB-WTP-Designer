@@ -28,7 +28,8 @@ storage & pumping → residuals → hydraulic profile → site layout → power 
 * **Guided tour**, auto-rotate, **day / night** (lit windows and street lamps), **X-ray** (see inside buildings and
   the covered reservoir), labels and flow on/off, pause, reset view, compass, full screen and **Save picture (PNG)**.
 * Lowers its resolution, then its shadows, on slow computers; falls back to the canvas 3D view where WebGL is not
-  available. The design summary, workflow, process flow diagram, checks and charts follow below the model.
+  available, and comes back by itself if the graphics card is reset (driver update, sleep). The design summary,
+  workflow, process flow diagram, checks and charts follow below the model.
 
 **Version 1.8.2 – neutral presentation, fixed logo**
 * The splash screen, dashboard and page headers no longer display the names of the design manuals and rate book;

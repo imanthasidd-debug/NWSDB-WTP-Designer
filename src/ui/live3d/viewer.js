@@ -48,6 +48,7 @@ function turbColor(ntu) {
   return ca.clone().lerp(cb, clamp((x - a) / (b - a), 0, 1));
 }
 const STATUS = { ok: 'Checks pass', warn: 'Review', fail: 'Fails a check', na: 'No checks' };
+const LOST = 'The graphics card was reset. The 3D view comes back in a moment.';
 
 const SKY_VS = `varying vec3 vDir; void main() { vDir = position; vec4 p = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position = p.xyww; }`;
 const SKY_FS = `uniform vec3 top; uniform vec3 horizon; uniform vec3 bottom; uniform vec3 sunDir; uniform vec3 sunColor; uniform float sunAmt;
@@ -117,7 +118,6 @@ function createViewer() {
   scene.add(clouds);
 
   // environment maps for reflections (day and night)
-  const pmrem = new THREE.PMREMGenerator(renderer);
   const envScene = new THREE.Scene(); const envSky = new THREE.Mesh(new THREE.SphereGeometry(50, 32, 16), skyMat); envSky.frustumCulled = false; envScene.add(envSky);
   const envMaps = {};
 
@@ -148,11 +148,16 @@ function createViewer() {
     skyU.sunColor.value.set(k > 0.6 ? '#9fb7ff' : '#fff2d6').multiplyScalar(k > 0.6 ? 0.25 : 1);
   };
   const sunDirDay = new THREE.Vector3(0.55, 0.72, 0.42).normalize(), moonDir = new THREE.Vector3(-0.45, 0.6, -0.5).normalize();
-  for (const [name, k] of [['day', 0], ['night', 1]]) {
-    applySky(k); skyU.sunDir.value.copy(k ? moonDir : sunDirDay);
-    envMaps[name] = pmrem.fromScene(envScene, 0.02, 0.1, 200).texture;
+  // rendered on the GPU only, so made again after the graphics context is restored
+  function makeEnv() {
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    for (const [name, k] of [['day', 0], ['night', 1]]) {
+      applySky(k); skyU.sunDir.value.copy(k ? moonDir : sunDirDay);
+      envMaps[name] = pmrem.fromScene(envScene, 0.02, 0.1, 200).texture;
+    }
+    pmrem.dispose();
   }
-  pmrem.dispose();
+  makeEnv();
 
   // selection & hover highlights
   const frameGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
@@ -215,7 +220,7 @@ function createViewer() {
     r: null, project: null, sig: '', plant: null, units: [], pickables: [], stepList: [], colors: {}, sel: null, hover: null,
     night: 0, nightTarget: 0, peak: false, xray: false, labels: true, flow: true, paused: false,
     tour: null, tourPaused: false, userMoved: false, visible: true, running: false, t: 0, last: 0,
-    home: null, slow: 0, fast: 0, lowQ: 0, lastLive: 0,
+    home: null, slow: 0, fast: 0, lowQ: 0, lastLive: 0, raf: 0, lost: false,
   };
   const anim = { fly: null };
   const LBL = new Map();
@@ -224,10 +229,10 @@ function createViewer() {
   function update(r) {
     state.r = r;
     const spec = specOf(r);
-    msg.hidden = !!spec;
-    if (!spec) { msg.textContent = 'The 3D plant appears here once the site layout is designed.'; }
     const sig = spec ? JSON.stringify(spec) : '';
     if (sig !== state.sig) { state.sig = sig; rebuild(spec); }
+    msg.hidden = !!state.plant && !state.lost;
+    msg.textContent = state.lost ? LOST : !spec ? 'The 3D plant appears here once the site layout is designed.' : 'The 3D plant could not be built for this design.';
     recolor();
     refreshHud();
     refreshSteps();
@@ -249,7 +254,6 @@ function createViewer() {
       state.plant = buildPlant(spec, M, state.colors);
     } catch (e) {
       console.error('3D plant failed', e);
-      msg.hidden = false; msg.textContent = 'The 3D plant could not be built for this design.';
       return;
     }
     scene.add(state.plant.root);
@@ -587,14 +591,15 @@ function createViewer() {
   };
   new ResizeObserver(resize).observe(el);
   function start() {
-    if (state.running) return;
+    if (state.running || state.lost) return;
     state.running = true; state.last = performance.now();
-    requestAnimationFrame(frame);
+    cancelAnimationFrame(state.raf);
+    state.raf = requestAnimationFrame(frame);
   }
   const tmp = new THREE.Vector3();
   function frame() {
-    if (!el.isConnected || !state.visible) { state.running = false; return; }
-    requestAnimationFrame(frame);
+    if (!state.running || !el.isConnected || !state.visible) { state.running = false; return; }
+    state.raf = requestAnimationFrame(frame);
     resize();
     if (!W || !H) return;
     const now = performance.now(), dt = Math.min((now - state.last) / 1000, 0.1);
@@ -676,7 +681,17 @@ function createViewer() {
 
   applyLight(0);
   setLabels(true); setFlow(true);
-  canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); state.running = false; });
-  canvas.addEventListener('webglcontextrestored', () => start());
+  // the graphics driver can reset (driver update, sleep, graphics fault): pause, then make again what lived only on the GPU
+  canvas.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault();
+    state.running = false; cancelAnimationFrame(state.raf);
+    state.lost = true; msg.hidden = false; msg.textContent = LOST;
+    labels.style.display = 'none'; // shown again by the next frame
+  });
+  canvas.addEventListener('webglcontextrestored', () => {
+    state.lost = false;
+    makeEnv(); applyLight(state.night);
+    update(state.r);
+  });
   return { el, update };
 }
