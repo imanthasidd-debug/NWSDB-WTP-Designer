@@ -852,3 +852,29 @@ body.restricted #app { grid-template-rows: var(--titlebar) auto 1fr var(--status
 .p3-narrow .p3-tour { bottom: 110px; }
 .p3-card-fb { margin-bottom: 16px; }
 .p3-fallback { min-height: 460px; }
+/* first screen of the dashboard: 3D plant beside the plant summary, both visible without scrolling (v1.14.1) */
+.dash-top { display: grid; grid-template-columns: minmax(0, 1fr) clamp(330px, 25vw, 420px); gap: 16px; height: clamp(440px, calc(100vh - 182px), 640px); margin-bottom: 16px; }
+.dash-top > .p3:not(.p3-full):not(.p3-max) { height: 100%; margin: 0; }
+.dash-top > .p3-card-fb { margin: 0; overflow: hidden; }
+.dash-top > .dash-hero { grid-template-columns: minmax(0, 1fr); grid-auto-rows: min-content; align-content: start; gap: 12px; overflow: auto; margin: 0; padding: 14px 16px; }
+.dash-top > .dash-hero .dh-brand { flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; }
+.dash-top > .dash-hero .dh-logo { flex: 0 1 200px; padding: 6px 8px; }
+.dash-top > .dash-hero .dh-credit { text-align: right; }
+.dash-top > .dash-hero .dh-name { white-space: normal; font-size: 17px; line-height: 1.25; }
+.dash-top > .dash-hero .dh-v { font-size: 38px; }
+.dash-top > .dash-hero .dh-rings { grid-column: auto; grid-template-columns: 1fr 1fr; align-content: start; }
+.dash-top > .dash-hero::after { display: none; }
+.dash-top > .dash-hero .ring { min-width: 0; gap: 6px; padding: 5px 8px 5px 4px; }
+.dash-top > .dash-hero .rg-svg svg { width: 62px; height: 62px; }
+.dash-top > .dash-hero .rg-t b { font-size: 12px; }
+.dash-top > .dash-hero .seg button { padding: 5px 9px; }
+.dash-top > .dash-hero .dh-act .btn { height: 28px; padding: 0 9px; font-size: 12px; }
+@media (max-width: 1400px) { .dash-top > .dash-hero .seg button svg.icon { display: none; } }
+@media (max-height: 820px) { .dash-top > .dash-hero { gap: 8px; padding: 12px 14px; } .dash-top > .dash-hero .dh-v { font-size: 32px; } .dash-top > .dash-hero .dh-main { gap: 6px; } .dash-top > .dash-hero .rg-svg svg { width: 56px; height: 56px; } }
+@media (max-height: 740px) { .dash-top > .dash-hero { gap: 6px; } .dash-top > .dash-hero .rg-s { display: none; } .dash-top > .dash-hero .rg-svg svg { width: 50px; height: 50px; } .dash-top > .dash-hero .dh-rings { gap: 6px; } }
+/* the summary beside it already gives the plant name and capacity */
+.dash-top > .p3:not(.p3-full):not(.p3-max) .p3-name, .dash-top > .p3:not(.p3-full):not(.p3-max) .p3-cap { display: none; }
+@media (max-width: 1200px) {
+  .dash-top { grid-template-columns: minmax(0, 1fr); height: auto; }
+  .dash-top > .p3:not(.p3-full):not(.p3-max) { height: clamp(380px, calc(100vh - 190px), 520px); }
+}

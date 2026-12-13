@@ -362,8 +362,8 @@ export const dashboard = {
       );
     });
     return [
-      plantHero(r),
-      hero,
+      // first screen: the live 3D plant beside the plant summary (both visible without scrolling)
+      h('div', { class: 'dash-top' }, plantHero(r), hero),
       card('Design workflow', workflow(r), {
         sub: 'follow the steps left → right · every step feeds the next',
         flush: true,
