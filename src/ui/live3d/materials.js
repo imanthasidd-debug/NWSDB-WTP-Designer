@@ -496,7 +496,8 @@ export function createMaterials() {
   }
   /** plaster colour of a building (cached) */
   M.wall = (color) => M.walls[color] || (M.walls[color] = std({ map: T.concrete, color, roughness: 0.85 }));
-  M.particles = new THREE.PointsMaterial({
+  /** process particles: each one has its own size (aSize × size) and opacity (aAlpha) – flocs grow, settle and fade */
+  M.flowParticles = new THREE.PointsMaterial({
     size: 0.9,
     map: T.dot,
     vertexColors: true,
@@ -504,6 +505,14 @@ export function createMaterials() {
     depthWrite: false,
     sizeAttenuation: true,
   });
+  M.flowParticles.onBeforeCompile = (sh) => {
+    sh.vertexShader =
+      'attribute float aSize;\nattribute float aAlpha;\nvarying float vAlpha;\n' +
+      sh.vertexShader.replace('gl_PointSize = size;', 'gl_PointSize = size * aSize;\n\tvAlpha = aAlpha;');
+    sh.fragmentShader =
+      'varying float vAlpha;\n' +
+      sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n\tdiffuseColor.a *= vAlpha;');
+  };
   M.bubbles = new THREE.PointsMaterial({
     size: 0.45,
     map: T.dot,
@@ -532,6 +541,24 @@ export function createMaterials() {
     fog: false,
   });
 
+  // a light breeze: palm fronds and tree crowns sway (instanced trees only; trunks stand still)
+  const wind = { value: 0 };
+  const sway = (amp, freq, reach) => (sh) => {
+    sh.uniforms.uWind = wind;
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uWind;').replace(
+      '#include <begin_vertex>',
+      `#include <begin_vertex>
+#ifdef USE_INSTANCING
+  float ph = instanceMatrix[3].x * 0.37 + instanceMatrix[3].z * 0.23;
+  float k = ${amp.toFixed(3)} * ${reach};
+  transformed.x += sin(uWind * ${freq.toFixed(2)} + ph) * k;
+  transformed.z += cos(uWind * ${(freq * 0.83).toFixed(2)} + ph * 1.3) * k * 0.7;
+#endif`,
+    );
+  };
+  M.palm.onBeforeCompile = sway(0.06, 1.6, 'length(position.xz)'); // frond tips move most
+  M.leaf.onBeforeCompile = sway(0.035, 1.1, '(position.y + 1.0)'); // the top of the crown moves most
+
   let night = 0,
     flowOn = true;
   /** called every frame: ripples, flowing dashes and foam */
@@ -542,6 +569,7 @@ export function createMaterials() {
     T.chevron.offset.y = -t * 0.45;
     T.foam.offset.set(t * 0.03, -t * 0.25);
     T.foam2.offset.set(t * 0.01, t * 0.004);
+    wind.value = t;
   };
   const pipeGlow = () => {
     for (const m of Object.values(M.pipe)) m.emissiveIntensity = flowOn ? 0.5 + night * 0.9 : night * 0.15;
@@ -554,7 +582,7 @@ export function createMaterials() {
     M.lampHead.emissiveIntensity = k * 3;
     M.lampGlow.opacity = k * 0.9;
     M.stars.opacity = Math.max(0, k * 1.2 - 0.2);
-    M.particles.blending = k > 0.5 ? THREE.AdditiveBlending : THREE.NormalBlending;
+    M.flowParticles.blending = k > 0.5 ? THREE.AdditiveBlending : THREE.NormalBlending;
     M.water.roughness = 0.3 + k * 0.25;
     M.water.clearcoat = 0.35 * (1 - k * 0.6);
     pipeGlow();

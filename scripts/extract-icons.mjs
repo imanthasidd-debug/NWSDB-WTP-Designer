@@ -110,6 +110,15 @@ const want = {
   eye: 'Eye',
   award: 'Award',
   network: 'Network',
+  rotateCw: 'RotateCw',
+  zoomIn: 'ZoomIn',
+  zoomOut: 'ZoomOut',
+  chevronUp: 'ChevronUp',
+  camera: 'Camera',
+  scan: 'Scan',
+  rotate3d: 'Rotate3D',
+  view: 'View',
+  focus: 'Focus',
 };
 const out = {};
 const toKebab = (k) => k.replace(/[A-Z]/g, (m) => '-' + m.toLowerCase());
