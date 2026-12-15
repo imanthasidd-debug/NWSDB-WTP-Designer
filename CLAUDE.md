@@ -112,8 +112,11 @@ drawings, safe save on a Unicode path), exit 0 / 1; never writes crash recovery,
   dashboard render; follows the `motion` / `animQuality` settings via `reducedMotion()`; recovers from a lost WebGL
   context; falls back to `mount3D` without WebGL), `info.js` (info panel, steps, tour text, page per unit). Its motions
   are illustrative (the timed physics is in `draw/pfd.js`). `electron/main.js` enables SwiftShader so blocked GPUs
-  still get WebGL. It sits beside the summary card in `.dash-top` (`outputs.js`); the home view frames the `FOCUS`
-  units (inlet → treated-water pump house) for the canvas size. It draws only when something moves or changed
+  still get WebGL. It sits beside the summary card in `.dash-top` (`outputs.js`); the home view (`HOME_DIR`) frames the
+  `FOCUS` units (inlet → contact tank) for the canvas size (`fitView`, also used by the `VIEWS` menu); labels start
+  off; view bar `.p3-nav` (zoom / turn / tilt: click = step, hold = continuous; keys arrows, Shift+arrows, + / −, Home).
+  Particles use `M.flowParticles` (per-particle `aSize` / `aAlpha`; flow looks 'floc' and 'settle'); dosing drips in
+  `dose()`; wind sway is a vertex-shader edit of `M.palm` / `M.leaf`. It draws only when something moves or changed
   (`state.dirty`), not at all while `.busy-bg` is shown, and on slow (software) graphics waits twice a frame's cost
   between frames – keep it that way or the browser export test (`test/exports.py`) times out in CI.
 - `src/engine/worker.js` – calculation worker (built to `dist/engine.worker.js`). `store.js` sends delayed (typing)

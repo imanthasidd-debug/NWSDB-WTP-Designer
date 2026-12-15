@@ -68,9 +68,13 @@ function turbColor(ntu) {
   return ca.clone().lerp(cb, clamp((x - a) / (b - a), 0, 1));
 }
 const STATUS = { ok: 'Checks pass', warn: 'Review', fail: 'Fails a check', na: 'No checks' };
-// the treatment units the opening view is framed on (inlet → treated-water pump house)
-const FOCUS = new Set(['inlet', 'floc', 'sed', 'filt', 'ct', 'cwr', 'twp']);
-const HOME_DIR = new THREE.Vector3(0.2, 0.66, 1).normalize(); // from the south-east, about 33° above the ground
+// the treatment units the opening view is framed on (inlet → chlorine contact tank)
+const FOCUS = new Set(['inlet', 'floc', 'sed', 'filt', 'ct']);
+/** direction from the point looked at to the camera: az = bearing from south towards east, el = height above ground */
+const dirFrom = (az, el) => new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el));
+const HOME_DIR = dirFrom(-0.75, 0.55); // three-quarter view from the south-west, 31° up: the water flows away from you
+// where a framed view may reach on the canvas (−1 … 1): clear of the panel at the top and the steps at the bottom
+const FRAME = { x: 0.94, top: 0.66, bot: -0.74 };
 const LOST = 'The graphics card was reset. The 3D view comes back in a moment.';
 
 const SKY_VS = `varying vec3 vDir; void main() { vDir = position; vec4 p = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position = p.xyww; }`;
@@ -348,10 +352,10 @@ function createViewer() {
     night: btn('moon', 'Day / night', () => setNight(state.nightTarget ? 0 : 1)),
     season: btn('rain', 'Monsoon: show water at peak raw-water turbidity', () => setSeason(!state.peak)),
     xray: btn('eye', 'X-ray: see inside buildings and the covered reservoir', () => setXray(!state.xray)),
-    labels: btn('pin', 'Show / hide labels', () => setLabels(!state.labels)),
-    flow: btn('droplets', 'Show / hide water flow', () => setFlow(!state.flow)),
+    labels: btn('pin', 'Labels on / off', () => setLabels(!state.labels)),
+    flow: btn('droplets', 'Water flow on / off', () => setFlow(!state.flow)),
     anim: btn('pause', 'Pause / play the animation', () => setPaused(!state.paused)),
-    home: btn('target', 'Reset view', () => flyHome()),
+    home: btn('target', 'Back to the treatment units (Home)', () => flyHome()),
     shot: btn('image', 'Save this view as a picture (PNG)', () => snapshot()),
     full: btn('maximize', 'Full screen', () => toggleFull()),
   };
@@ -374,6 +378,65 @@ function createViewer() {
     B.shot,
     B.full,
   );
+  // view controls: click = one step, press and hold = keep moving
+  const navBtn = (ic, title, step) => {
+    const b = h('button', { class: 'p3-btn', title, 'aria-label': title }, icon(ic));
+    let timer = 0;
+    const end = () => {
+      clearTimeout(timer);
+      if (state.hold) state.hold = null;
+      else if (timer) startNudge(step);
+      timer = 0;
+    };
+    b.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.stopPropagation();
+      b.setPointerCapture?.(e.pointerId);
+      timer = setTimeout(() => {
+        timer = 0;
+        state.hold = step;
+        state.userMoved = true;
+        anim.fly = anim.nudge = null;
+        start();
+      }, 320);
+    });
+    b.addEventListener('pointerup', end);
+    b.addEventListener('pointercancel', () => {
+      clearTimeout(timer);
+      timer = 0;
+      state.hold = null;
+    });
+    b.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        startNudge(step);
+      }
+    });
+    return b;
+  };
+  const viewsMenu = h('div', { class: 'p3-views', role: 'menu' });
+  const B2 = {
+    zin: navBtn('zoomIn', 'Zoom in (+)', 'in'),
+    zout: navBtn('zoomOut', 'Zoom out (−)', 'out'),
+    left: navBtn('reset', 'Turn left (←)', 'left'),
+    right: navBtn('rotateCw', 'Turn right (→)', 'right'),
+    up: navBtn('chevronUp', 'Look from higher (↑)', 'up'),
+    down: navBtn('chevronDown', 'Look from lower (↓)', 'down'),
+    views: btn('camera', 'Views: treatment units, whole site, plan, from each side', () => toggleViews()),
+  };
+  const nav = h(
+    'div',
+    { class: 'p3-nav' },
+    B2.zin,
+    B2.zout,
+    h('span', { class: 'p3-hsep' }),
+    B2.left,
+    B2.right,
+    B2.up,
+    B2.down,
+    h('span', { class: 'p3-hsep' }),
+    B2.views,
+  );
   const el = h(
     'div',
     { class: 'p3', tabIndex: -1 },
@@ -382,6 +445,8 @@ function createViewer() {
     hud,
     tools,
     compass,
+    nav,
+    viewsMenu,
     steps,
     info,
     tour,
@@ -406,7 +471,7 @@ function createViewer() {
   controls.addEventListener('change', touch);
   controls.addEventListener('start', () => {
     state.userMoved = true;
-    anim.fly = null;
+    anim.fly = anim.nudge = null;
     hint.classList.add('gone');
     if (controls.autoRotate) setRotate(false);
     if (state.tour && !state.tourPaused) pauseTour(true);
@@ -428,8 +493,9 @@ function createViewer() {
     nightTarget: 0,
     peak: false,
     xray: false,
-    labels: true,
+    labels: false,
     flow: true,
+    hold: null,
     paused: false,
     tour: null,
     tourPaused: false,
@@ -456,7 +522,7 @@ function createViewer() {
     lastDraw: 0,
     controlsMoving: false,
   };
-  const anim = { fly: null };
+  const anim = { fly: null, nudge: null };
   const LBL = new Map();
 
   // ---------------------------------------------------------------- build / update
@@ -517,7 +583,7 @@ function createViewer() {
     }
     scene.add(state.plant.root);
     state.units = state.plant.units;
-    const skip = new Set(['site', 'trees', 'hills', 'pipes', 'strips', 'channel', 'truck']);
+    const skip = new Set(['site', 'trees', 'hills', 'pipes', 'strips', 'channel']);
     state.pickables = state.plant.root.children.filter((o) => o.isGroup && !skip.has(o.name));
     if (state.xray) M.setXray(true);
     if (state.plant.flowPoints) state.plant.flowPoints.visible = state.flow;
@@ -540,10 +606,12 @@ function createViewer() {
     for (const u of state.units) if (u.key !== 'tower') bb.union(u.box);
     const bs = bb.getSize(new THREE.Vector3());
     const D = Math.max(bs.x, bs.z * 1.6) * 0.9 + 24;
-    const focus = new THREE.Box3();
     const core = state.units.filter((u) => FOCUS.has(u.key));
-    for (const u of core.length >= 2 ? core : state.units.filter((u) => u.key !== 'tower')) focus.union(u.box);
-    state.focus = focus.expandByScalar(3);
+    state.focus = corners(core.length >= 2 ? core : state.units.filter((u) => u.key !== 'tower'), 1.5);
+    state.sitePts = corners(
+      state.units.filter((u) => u.key !== 'tower'),
+      2,
+    );
     state.home = homeView();
     controls.maxDistance = D * 4;
     state.bounds = { x: W / 2 + 120, z: H / 2 + 120 };
@@ -915,38 +983,208 @@ function createViewer() {
     tgt.y = b.min.y + sz.y * 0.3;
     flyCam(pos, tgt, dur);
   }
-  // home view: the treatment units seen from the south-east, as close as the 3D view's shape allows (clear of the
-  // panel at the top and the steps at the bottom)
-  function homeView() {
-    const b = state.focus;
-    if (!b || b.isEmpty()) return state.home;
-    const c = b.getCenter(new THREE.Vector3());
-    c.y = Math.min(c.y, 2);
+  /** the 8 corners of each unit's box (grown by pad m) – what a framed view must show */
+  function corners(units, pad = 0) {
+    const pts = [];
+    for (const u of units) {
+      const b = u.box.clone().expandByScalar(pad);
+      for (const x of [b.min.x, b.max.x])
+        for (const y of [Math.max(0, b.min.y), b.max.y])
+          for (const z of [b.min.z, b.max.z]) pts.push(new THREE.Vector3(x, y, z));
+    }
+    return pts;
+  }
+  /** the closest view along dir (point looked at → camera) that shows every point inside FRAME, centred in it */
+  function fitView(pts, dir, fr = FRAME) {
+    if (!pts?.length) return null;
     const cam = camera.clone();
     if (W && H) cam.aspect = W / H;
     cam.updateProjectionMatrix();
-    const pts = [];
-    for (const x of [b.min.x, b.max.x])
-      for (const y of [b.min.y, b.max.y]) for (const z of [b.min.z, b.max.z]) pts.push(new THREE.Vector3(x, y, z));
-    const v = new THREE.Vector3();
-    const fits = (d) => {
-      cam.position.copy(c).addScaledVector(HOME_DIR, d);
+    const c = new THREE.Vector3();
+    for (const p of pts) c.add(p);
+    c.divideScalar(pts.length);
+    c.y = Math.min(c.y, 2);
+    const v = new THREE.Vector3(),
+      ext = [0, 0, 0, 0];
+    const place = (d) => {
+      cam.position.copy(c).addScaledVector(dir, d);
+      cam.up.set(0, 1, 0);
       cam.lookAt(c);
       cam.updateMatrixWorld();
-      return pts.every((p) => {
-        v.copy(p).project(cam);
-        return Math.abs(v.x) < 0.92 && v.y < 0.66 && v.y > -0.7 && v.z < 1;
-      });
     };
-    let lo = 8,
-      hi = 4000;
-    for (let i = 0; i < 26; i++) {
-      const m = (lo + hi) / 2;
-      if (fits(m)) hi = m;
-      else lo = m;
+    const measure = () => {
+      ext[0] = ext[2] = Infinity;
+      ext[1] = ext[3] = -Infinity;
+      for (const p of pts) {
+        v.copy(p).project(cam);
+        if (v.z >= 1) return false;
+        ext[0] = Math.min(ext[0], v.x);
+        ext[1] = Math.max(ext[1], v.x);
+        ext[2] = Math.min(ext[2], v.y);
+        ext[3] = Math.max(ext[3], v.y);
+      }
+      return true;
+    };
+    const fits = (d) => {
+      place(d);
+      return measure() && ext[0] > -fr.x && ext[1] < fr.x && ext[2] > fr.bot && ext[3] < fr.top;
+    };
+    let d = 0;
+    const right = new THREE.Vector3(),
+      up = new THREE.Vector3();
+    // fit the distance, then move the point looked at so the plant sits in the middle of the free area; twice
+    for (let pass = 0; pass < 3; pass++) {
+      let lo = 4,
+        hi = 6000;
+      for (let i = 0; i < 28; i++) {
+        const m = (lo + hi) / 2;
+        if (fits(m)) hi = m;
+        else lo = m;
+      }
+      d = hi;
+      if (pass === 2) break;
+      place(d);
+      if (!measure()) break;
+      const hh = d * Math.tan((cam.fov * Math.PI) / 360),
+        hw = hh * cam.aspect;
+      right.setFromMatrixColumn(cam.matrixWorld, 0);
+      up.setFromMatrixColumn(cam.matrixWorld, 1);
+      c.addScaledVector(right, ((ext[0] + ext[1]) / 2) * hw);
+      c.addScaledVector(up, ((ext[2] + ext[3]) / 2 - (fr.top + fr.bot) / 2) * hh);
     }
-    return { pos: c.clone().addScaledVector(HOME_DIR, hi), target: c };
+    return { pos: c.clone().addScaledVector(dir, d), target: c.clone() };
   }
+  // home view: the treatment units seen from the south-south-east, as close as the 3D view's shape allows
+  const homeView = () => fitView(state.focus, HOME_DIR) || state.home;
+  /** preset views (Views menu) */
+  const VIEWS = [
+    ['units', 'focus', 'Treatment units', 'Home'],
+    ['site', 'scan', 'Whole site'],
+    ['plan', 'map', 'Plan – from above'],
+    ['south', 'camera', 'From the south'],
+    ['east', 'camera', 'From the east'],
+    ['north', 'camera', 'From the north'],
+    ['west', 'camera', 'From the west'],
+    ['bird', 'eye', 'Bird’s-eye – treatment units'],
+  ];
+  function goView(key) {
+    toggleViews(false);
+    if (state.tour) stopTour();
+    setRotate(false);
+    state.userMoved = true;
+    if (key === 'units') return flyHome(1.4);
+    const F = state.focus,
+      S = state.sitePts || F;
+    const v =
+      key === 'site'
+        ? fitView(S, dirFrom(0.3, 0.68))
+        : key === 'plan'
+          ? fitView(S, new THREE.Vector3(0, 1, 0.012).normalize(), { x: 0.95, top: 0.8, bot: -0.8 })
+          : key === 'bird'
+            ? fitView(F, dirFrom(-0.35, 1.08))
+            : fitView(F, dirFrom({ south: 0, east: Math.PI / 2, north: Math.PI, west: -Math.PI / 2 }[key], 0.52));
+    if (v) flyCam(v.pos, v.target, 1.4);
+  }
+  function toggleViews(on = !viewsMenu.classList.contains('on')) {
+    if (on)
+      viewsMenu.replaceChildren(
+        h('div', { class: 'p3-vh' }, 'Views'),
+        ...VIEWS.map(([k, ic, label, key]) =>
+          h(
+            'button',
+            { class: 'p3-vi', role: 'menuitem', onclick: () => goView(k) },
+            icon(ic),
+            h('span', null, label),
+            key ? h('kbd', null, key) : null,
+          ),
+        ),
+      );
+    viewsMenu.classList.toggle('on', on);
+    B2.views.classList.toggle('on', on);
+  }
+  el.addEventListener('pointerdown', (e) => {
+    if (viewsMenu.classList.contains('on') && !viewsMenu.contains(e.target) && !B2.views.contains(e.target))
+      toggleViews(false);
+  });
+  // turn (around the vertical), tilt and zoom about the point looked at
+  const orbit = new THREE.Spherical(),
+    offs = new THREE.Vector3();
+  function nudge(dAz, dPol, kZoom) {
+    offs.copy(camera.position).sub(controls.target);
+    orbit.setFromVector3(offs);
+    orbit.theta += dAz;
+    orbit.phi = clamp(orbit.phi + dPol, 0.03, controls.maxPolarAngle);
+    orbit.radius = clamp(orbit.radius * kZoom, controls.minDistance, controls.maxDistance);
+    camera.position.copy(controls.target).add(offs.setFromSpherical(orbit));
+  }
+  // one click: [turn rad, tilt rad, zoom factor]; held down: the same per second
+  const STEP = {
+    left: [-Math.PI / 6, 0, 1],
+    right: [Math.PI / 6, 0, 1],
+    up: [0, -0.2, 1],
+    down: [0, 0.2, 1],
+    in: [0, 0, 0.7],
+    out: [0, 0, 1 / 0.7],
+  };
+  const RATE = {
+    left: [-0.9, 0, 1],
+    right: [0.9, 0, 1],
+    up: [0, -0.5, 1],
+    down: [0, 0.5, 1],
+    in: [0, 0, 0.4],
+    out: [0, 0, 2.5],
+  };
+  function startNudge(key) {
+    const [a, p, z] = STEP[key];
+    state.userMoved = true;
+    anim.fly = null;
+    if (controls.autoRotate) setRotate(false);
+    if (state.reduced) nudge(a, p, z);
+    else {
+      // a step still running (keys pressed quickly): finish it at once, then start the new one
+      const n = anim.nudge;
+      if (n) nudge(n.a * (1 - ease(n.s)), n.p * (1 - ease(n.s)), Math.pow(n.z, 1 - ease(n.s)));
+      anim.nudge = { a, p, z, s: 0, dur: 0.45 };
+    }
+    state.dirty = true;
+    start();
+  }
+  /** shift the view sideways or forwards along the ground by a share of the viewing distance */
+  function pan(dx, dz) {
+    const d = camera.position.distanceTo(controls.target) * 0.12;
+    const fwd = controls.target.clone().sub(camera.position).setY(0).normalize(),
+      right = new THREE.Vector3(-fwd.z, 0, fwd.x);
+    const m = right.multiplyScalar(dx * d).addScaledVector(fwd, dz * d);
+    flyCam(camera.position.clone().add(m), controls.target.clone().add(m), 0.4);
+  }
+  // keys in the 3D view: arrows turn and tilt (with Shift: move), + / − zoom, Home: treatment units
+  el.addEventListener('keydown', (e) => {
+    if (e.target.closest?.('.p3-info, .p3-tour') || e.ctrlKey || e.altKey || e.metaKey) return;
+    const k = e.key;
+    const act = e.shiftKey
+      ? {
+          ArrowLeft: () => pan(-1, 0),
+          ArrowRight: () => pan(1, 0),
+          ArrowUp: () => pan(0, 1),
+          ArrowDown: () => pan(0, -1),
+        }[k]
+      : {
+          ArrowLeft: () => startNudge('left'),
+          ArrowRight: () => startNudge('right'),
+          ArrowUp: () => startNudge('up'),
+          ArrowDown: () => startNudge('down'),
+          '+': () => startNudge('in'),
+          '=': () => startNudge('in'),
+          '-': () => startNudge('out'),
+          _: () => startNudge('out'),
+          Home: () => goView('units'),
+        }[k];
+    if (act) {
+      e.preventDefault();
+      e.stopPropagation();
+      act();
+    }
+  });
   function flyHome(dur = 1.8) {
     if (state.home) flyCam(state.home.pos.clone(), state.home.target.clone(), dur);
     clearSel();
@@ -964,13 +1202,11 @@ function createViewer() {
       controls.target.copy(target);
       return;
     }
-    camera.position
-      .copy(pos)
-      .multiplyScalar(2.3)
-      .add(new THREE.Vector3(-pos.length() * 0.8, pos.y * 0.6, 0));
+    // a short glide in from a little further out and to the side
+    const off = pos.clone().sub(target);
+    camera.position.copy(target).add(off.multiplyScalar(1.5).applyAxisAngle(new THREE.Vector3(0, 1, 0), -0.35));
     controls.target.copy(target);
-    flyCam(pos.clone(), target.clone(), 3.2);
-    anim.afterIntro = true;
+    flyCam(pos.clone(), target.clone(), 2.4);
   }
 
   // ---------------------------------------------------------------- toolbar actions
@@ -995,12 +1231,13 @@ function createViewer() {
   }
   function setLabels(on) {
     state.labels = on;
-    B.labels.classList.toggle('on', !on);
+    B.labels.classList.toggle('on', on);
+    state.dirty = true;
   }
   function setFlow(on) {
     state.flow = on;
     M.setFlow(on);
-    B.flow.classList.toggle('on', !on);
+    B.flow.classList.toggle('on', on);
     if (state.plant?.flowPoints) state.plant.flowPoints.visible = on;
     if (state.plant?.strips) state.plant.strips.visible = on;
   }
@@ -1188,6 +1425,8 @@ function createViewer() {
       !state.paused ||
       controls.autoRotate ||
       anim.fly ||
+      anim.nudge ||
+      state.hold ||
       state.tour ||
       Math.abs(state.night - state.nightTarget) > 1e-3 ||
       state.dirty;
@@ -1197,13 +1436,15 @@ function createViewer() {
     }
     state.dirty = false;
     const dt = Math.min((now - state.last) / 1000, 0.1);
+    // camera moves keep to real time, also when slow graphics draw few frames
+    const dtc = Math.min((now - state.last) / 1000, 0.5);
     state.last = now;
     if (!state.paused) state.t += dt;
     const t = state.t;
     // camera flight
     if (anim.fly) {
       const f = anim.fly;
-      f.s = Math.min(1, f.s + dt / f.dur);
+      f.s = Math.min(1, f.s + dtc / f.dur);
       const k = ease(f.s);
       camera.position.lerpVectors(f.p0, f.p1, k);
       if (f.s < 1) {
@@ -1211,13 +1452,19 @@ function createViewer() {
         camera.position.y += lift;
       }
       controls.target.lerpVectors(f.t0, f.t1, k);
-      if (f.s >= 1) {
-        anim.fly = null;
-        if (anim.afterIntro) {
-          anim.afterIntro = false;
-          if (!state.userMoved) setRotate(true);
-        }
-      }
+      if (f.s >= 1) anim.fly = null;
+    }
+    // view buttons: one smooth step, or keep moving while a button is held down
+    if (anim.nudge) {
+      const n = anim.nudge,
+        s0 = n.s;
+      n.s = Math.min(1, n.s + dtc / n.dur);
+      const f = ease(n.s) - ease(s0);
+      nudge(n.a * f, n.p * f, Math.pow(n.z, f));
+      if (n.s >= 1) anim.nudge = null;
+    } else if (state.hold) {
+      const [a, p, z] = RATE[state.hold];
+      nudge(a * dtc, p * dtc, Math.pow(z, dtc));
     }
     // keep the target on the site
     if (state.bounds) {
@@ -1305,7 +1552,6 @@ function createViewer() {
       if (red) {
         setRotate(false);
         anim.fly = null;
-        anim.afterIntro = false;
       }
     }
     // software graphics: always the low setting (standard resolution, no shadows), so the program stays responsive
@@ -1357,7 +1603,8 @@ function createViewer() {
   }
 
   applyLight(0);
-  setLabels(true);
+  setTimeout(() => hint.classList.add('gone'), 15000); // the mouse hint goes after a while, for a clean picture
+  setLabels(false); // a clean view to start with; the pin button shows the labels
   setFlow(true);
   // the graphics driver can reset (driver update, sleep, graphics fault): pause, then make again what lived only on the GPU
   canvas.addEventListener('webglcontextlost', (e) => {

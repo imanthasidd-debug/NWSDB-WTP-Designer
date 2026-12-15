@@ -17,8 +17,7 @@ storage & pumping → residuals → hydraulic profile → site layout → power 
   the *Monsoon* button shows the colours at peak raw-water turbidity. Flow particles move through channels, baffles
   and contact-tank passes; sedimentation bridges, clarifier and thickener scrapers, DAF skimmers, paddle
   flocculators and mixers turn; each rapid gravity filter is **backwashed in turn** (drain, air scour, water wash,
-  refill); flow arrows on chemical, filtered and treated-water pipes; a delivery truck drives round the site. These
-  motions are illustrative – the timed process physics is in the animated process flow below.
+  refill); flow arrows on chemical, filtered and treated-water pipes. These motions are illustrative – the timed process physics is in the animated process flow below.
 * All process types are drawn: river-bank well, weir, reservoir tower and tube-well intakes; cascade and tray
   aerators; hydraulic-jump and mechanical rapid mixing; around-the-end, over-and-under and paddle flocculators;
   rectangular, circular, tube-settler, DAF and roughing-filter clarification; rapid gravity (sand or dual media) and
@@ -42,6 +41,15 @@ storage & pumping → residuals → hydraulic profile → site layout → power 
   On PCs without graphics acceleration the 3D view draws fewer frames, draws only when something moves, and waits
   while a report or export is made, so typing, calculations and exports stay quick. Windows: one-file installer
   `NWSDB-WTP-Designer-1.14.1-Setup.exe` (and the 30-day trial Setup) besides the ZIPs.
+* **1.14.2** – the 3D view **opens closer**, on a neat three-quarter view of the treatment units (inlet → contact
+  tank) looking along the flow, and **without labels** (turn them on with the pin button). The delivery truck is
+  gone. A **view bar** on the right: zoom in / out, turn left / right, look from higher / lower (click for a step,
+  hold to keep going) and a **Views** menu – *Treatment units*, *Whole site*, *Plan – from above*, *From the south /
+  east / north / west* and *Bird's-eye*. Keys when the 3D view has the focus: arrows turn and tilt, Shift + arrows
+  move, + / − zoom, Home goes back to the treatment units. Camera moves keep their speed on slow graphics.
+  New live animations: flocs **grow and darken** along the flocculator, flocs spread across the settling tanks and
+  clarifiers and **settle out** before the outlet weirs, alum, lime and chlorine **drip** from the dosing lines with
+  rings spreading on the water, and palms and trees sway in the wind.
 
 **Version 1.13 – animated plant driven by the design, faster navigation**
 * **The animated plant shows the real process, from the design results**, on one plant clock with one time scale for

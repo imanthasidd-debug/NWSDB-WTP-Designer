@@ -294,6 +294,16 @@ const FLOW_COLORS = {
   sludge: '#b98049',
 };
 
+const DOSE_COLORS = { alum: '#ffd36e', lime: '#f6f6ef', chlorine: '#c8ff70' };
+const RING_GEO = new THREE.RingGeometry(0.74, 1, 32).rotateX(-Math.PI / 2);
+const FLOC_A = new THREE.Color('#ead09a'),
+  FLOC_B = new THREE.Color('#5e3a1b'),
+  SETTLE_COL = '#7a4f26';
+const smooth = (a, b, x) => {
+  const t = clamp((x - a) / (b - a), 0, 1);
+  return t * t * (3 - 2 * t);
+};
+
 // ------------------------------------------------------------------ the plant
 class Plant {
   constructor(spec, M, colors) {
@@ -307,6 +317,7 @@ class Plant {
     this.anims = [];
     this.waters = [];
     this.flows = [];
+    this.ownMats = []; // materials made for this model only (disposed with it)
     this.lamps = [];
     this.item = Object.fromEntries(spec.items.map((b) => [b.key, b]));
     this.R = rng(1234 + Math.round(spec.W * 7 + spec.H * 13));
@@ -429,8 +440,10 @@ class Plant {
       ],
     );
   }
-  flow(pts, key, { speed = 1, spacing = 2.5 } = {}) {
-    if (pts.length > 1) this.flows.push({ pts: pts.map((p) => V(...p)), key, speed, spacing });
+  /** particles moving along pts; look: 'floc' (grow and darken), 'settle' (fade as they sink), else plain dots;
+   *  band: spread over this half-width (m) across the path */
+  flow(pts, key, { speed = 1, spacing = 2.5, look = '', band = 0 } = {}) {
+    if (pts.length > 1) this.flows.push({ pts: pts.map((p) => V(...p)), key, speed, spacing, look, band });
   }
   // ---- structural helpers
   tank(B, x0, z0, x1, z1, top, { t = 0.3, rail = true, floor = 0 } = {}) {
@@ -786,7 +799,6 @@ class Plant {
       () => this.buried(),
       () => this.offsite(),
       () => this.trees(),
-      () => this.vehicle(),
     ]) {
       try {
         step();
@@ -1268,6 +1280,7 @@ class Plant {
         B.cyl(cx, cz, wl - 1.4, top + 0.3, 0.06, M.steel, 6);
       }
       this.ports.dose = [xa0 + len * 0.5, top + 0.4, (trains[0][0] + trains[0][1]) / 2];
+      this.ports.doseWL = wl;
     } else {
       const xw = xa0 + len * 0.35;
       this.water(xa0, za0, xw, za1, wl + 0.3, 'raw', 'raw', 'x', 2, g);
@@ -1277,6 +1290,8 @@ class Plant {
       this.foamH(g, xw + 0.25, za0 + 0.05, xw + 0.25 + (xa1 - xw) * 0.75, za1 - 0.05, wl + 0.03);
       B.rod(V(xw - 0.4, top + 0.25, za0), V(xw - 0.4, top + 0.25, za1), 0.08, M.pipe.alum, 8);
       this.ports.dose = [xw - 0.4, top + 0.25, (za0 + za1) / 2];
+      this.ports.doseWL = wl + 0.3;
+      this.ports.doseBar = [za0 + 0.5, za1 - 0.5];
     }
   }
   flocTrain(B, g, xs, za, xe, zb, top, wl, f) {
@@ -1311,7 +1326,7 @@ class Plant {
       this.flow(
         path.map(([x, z]) => [x, wl + 0.08, z]),
         'coag',
-        { speed: 0.9, spacing: 2.4 },
+        { speed: 0.9, spacing: 1.8, look: 'floc' },
       );
     } else if (type === 'paddle') {
       const tot = st.reduce((a, s) => a + s.L, 0) || 1;
@@ -1339,7 +1354,7 @@ class Plant {
           [xe - 0.3, wl + 0.08, (za + zb) / 2],
         ],
         'coag',
-        { speed: 0.5, spacing: 2.5 },
+        { speed: 0.5, spacing: 2.2, look: 'floc', band: Math.max(0, (zb - za) / 2 - 0.8) },
       );
     } else {
       const tot = st.reduce((a, s) => a + s.L, 0) || 1;
@@ -1368,7 +1383,7 @@ class Plant {
       this.flow(
         path.map(([px, pz]) => [px, wl + 0.08, pz]),
         'coag',
-        { speed: 0.8, spacing: 2 },
+        { speed: 0.8, spacing: 1.3, look: 'floc' },
       );
     }
   }
@@ -1440,7 +1455,9 @@ class Plant {
           [xo - 0.6, wl + 0.08, zc],
         ],
         'settled',
-        { speed: 0.4, spacing: 3.2 },
+        s.type === 'daf'
+          ? { speed: 0.4, spacing: 3.2 }
+          : { speed: 0.45, spacing: 1.8, look: 'settle', band: Math.max(0, tw / 2 - 0.6) },
       );
       if (s.type === 'daf') {
         const fx = xi + 0.15 + len * 0.42;
@@ -1528,6 +1545,21 @@ class Plant {
       const fw = Math.max(1, D * 0.1);
       B.ring(cx, cz, fw, 0.15, wl - 1.2, top + 0.25, M.concrete, 28);
       this.waterDisc(cx, cz, fw - 0.16, wl + 0.06, 'coag', 'coag', g);
+      // flocs spread out from the feed well and settle before they reach the launders
+      const spokes = clamp(Math.round(D * 0.9), 8, 28);
+      for (let j = 0; j < spokes; j++) {
+        const a = ((j + 0.5) / spokes) * Math.PI * 2,
+          ca = Math.cos(a),
+          sa = Math.sin(a);
+        this.flow(
+          [
+            [cx + ca * (fw + 0.25), wl + 0.08, cz + sa * (fw + 0.25)],
+            [cx + ca * (rr - 1.3), wl + 0.08, cz + sa * (rr - 1.3)],
+          ],
+          'settled',
+          { speed: 0.35, spacing: 1.4, look: 'settle' },
+        );
+      }
       B.cyl(cx, cz, top + 0.25, top + 0.5, Math.min(fw * 0.55, 1.6), M.steel, 24);
       B.cyl(cx, cz, top + 0.5, top + 1.3, 0.55, M.motor, 16);
       this.circleRails(B, cx, cz, rr - 0.12, top);
@@ -2446,7 +2478,7 @@ class Plant {
       lines = [];
     const from = (b, f) => (b ? { x: b.x + b.w * f, z: b.y, h: 4.4 } : null);
     if (this.s.coag && it.chem && this.ports.dose)
-      lines.push({ key: 'alum', a: from(it.chem, 0.3), to: this.ports.dose });
+      lines.push({ key: 'alum', a: from(it.chem, 0.3), to: this.ports.dose, wl: this.ports.doseWL });
     if (this.s.lime && it.chem) {
       if (this.s.postLime && it.cwr)
         lines.push({
@@ -2459,6 +2491,7 @@ class Plant {
           key: 'lime',
           a: from(it.chem, 0.45),
           to: [this.ports.dose[0] + 0.6, this.ports.dose[1], this.ports.dose[2] + 0.6],
+          wl: this.ports.doseWL,
         });
     }
     if (this.s.dis && it.chlor && this.ports.ct)
@@ -2466,6 +2499,7 @@ class Plant {
         key: 'chlorine',
         a: from(it.chlor, 0.35),
         to: [this.ports.ct.in.x + 1.2, this.ports.ct.top + 0.35, this.ports.ct.in.z],
+        wl: this.ports.ct.in.y,
       });
     if (!lines.length) return;
     let xmin = Infinity,
@@ -2489,6 +2523,11 @@ class Plant {
       );
       xmin = Math.min(xmin, l.a.x, tx);
       xmax = Math.max(xmax, l.a.x, tx);
+      if (Number.isFinite(l.wl) && ty - l.wl > 0.15) {
+        const bar = l.key === 'alum' && this.ports.doseBar;
+        if (bar) for (const f of [0.15, 0.5, 0.85]) this.dose(l.key, tx, ty, lerp(bar[0], bar[1], f), l.wl, i + f * 2);
+        else this.dose(l.key, tx, ty, tz, l.wl, i);
+      }
     });
     const M = this.M,
       B = this.pipes,
@@ -2499,6 +2538,62 @@ class Plant {
       for (const z of [z0, z1]) B.box(x - 0.08, 0, z - 0.08, x + 0.08, rackY - 0.12, z + 0.08, M.steelDark);
       B.box(x - 0.08, rackY - 0.2, z0 - 0.1, x + 0.08, rackY - 0.1, z1 + 0.1, M.steelDark);
     }
+  }
+  /** chemical dropping from the end of a dosing line into open water, with rings spreading on the surface */
+  dose(key, x, yTop, z, yWater, k) {
+    const col = new THREE.Color(DOSE_COLORS[key] || '#ffffff'),
+      n = 7,
+      pos = new Float32Array(n * 3),
+      colA = new Float32Array(n * 3),
+      size = new Float32Array(n),
+      alpha = new Float32Array(n),
+      geo = new THREE.BufferGeometry(),
+      drop = yTop - yWater;
+    for (let i = 0; i < n; i++) colA.set([col.r, col.g, col.b], i * 3);
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(colA, 3));
+    geo.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
+    geo.setAttribute('aAlpha', new THREE.BufferAttribute(alpha, 1));
+    const pts = new THREE.Points(geo, this.M.flowParticles);
+    pts.frustumCulled = false;
+    pts.renderOrder = 4;
+    this.root.add(pts);
+    const rings = [0, 1, 2].map(() => {
+      const mat = new THREE.MeshBasicMaterial({
+        color: col,
+        transparent: true,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      this.ownMats.push(mat);
+      const m = new THREE.Mesh(RING_GEO, mat);
+      m.position.set(x, yWater + 0.03, z);
+      m.renderOrder = 3;
+      this.root.add(m);
+      return m;
+    });
+    const ph0 = k * 0.37;
+    const update = (t) => {
+      for (let i = 0; i < n; i++) {
+        const ph = (t * 1.5 + i / n + ph0) % 1;
+        pos[i * 3] = x;
+        pos[i * 3 + 1] = yTop - drop * ph * ph; // falls under gravity
+        pos[i * 3 + 2] = z;
+        size[i] = 0.5;
+        alpha[i] = ph > 0.92 ? (1 - ph) / 0.08 : 1;
+      }
+      geo.attributes.position.needsUpdate = true;
+      geo.attributes.aSize.needsUpdate = true;
+      geo.attributes.aAlpha.needsUpdate = true;
+      rings.forEach((m, j) => {
+        const ph = (t * 0.55 + j / 3 + ph0) % 1,
+          r = 0.15 + 1.05 * ph;
+        m.scale.set(r, 1, r);
+        m.material.opacity = 0.85 * (1 - ph) * (1 - ph);
+      });
+    };
+    update(0);
+    this.anims.push(update);
   }
   buried() {
     const it = this.item,
@@ -2737,93 +2832,58 @@ class Plant {
     }
     this.root.add(hills);
   }
-  vehicle() {
-    const rd = this.rd;
-    if (rd.zB === undefined) return;
-    const M = this.M,
-      B = new Batch(),
-      g = new THREE.Group();
-    g.name = 'truck';
-    B.box(-3.4, 0.45, -1.1, 3.4, 0.85, 1.1, M.black);
-    B.box(1.9, 0.85, -1.15, 3.6, 3.0, 1.15, M.motor);
-    B.box(3.55, 1.9, -1.0, 3.62, 2.7, 1.0, M.glass);
-    B.rod(V(-3.3, 1.95, 0), V(1.7, 1.95, 0), 1.0, M.white, 18, false);
-    B.sphere(-3.3, 1.95, 0, 1.0, M.white, 14);
-    B.sphere(1.7, 1.95, 0, 1.0, M.white, 14);
-    for (const x of [-2.4, -1.2, 2.7])
-      for (const z of [-1.05, 1.05]) B.rod(V(x, 0.48, z - 0.18), V(x, 0.48, z + 0.18), 0.46, M.tyre, 14, false);
-    B.build(g, { receive: false });
-    this.root.add(g);
-    // keep left (Sri Lanka): anticlockwise loop seen from above, lane 1.5 m left of the centre line
-    const loop = [
-      [rd.xa, rd.zA],
-      [rd.xa, rd.zB],
-      [rd.xb, rd.zB],
-      [rd.xb, rd.zA],
-      [rd.xa, rd.zA],
-      [rd.xa, rd.zB],
-    ];
-    const lane = offsetPath(loop, 1.5).slice(1, 5);
-    lane.push(lane[0]);
-    const seg = [];
-    let L = 0;
-    for (let i = 0; i < lane.length - 1; i++) {
-      const l = Math.hypot(lane[i + 1][0] - lane[i][0], lane[i + 1][1] - lane[i][1]);
-      seg.push([L, l]);
-      L += l;
-    }
-    let heading = 0;
-    this.anims.push((t, dt) => {
-      let s = (t * 5.5) % L,
-        i = 0;
-      while (i < seg.length - 1 && s > seg[i][0] + seg[i][1]) i++;
-      const f = (s - seg[i][0]) / seg[i][1],
-        [ax, az] = lane[i],
-        [bx, bz] = lane[i + 1];
-      g.position.set(lerp(ax, bx, f), 0, lerp(az, bz, f));
-      const target = Math.atan2(-(bz - az), bx - ax);
-      let dh = target - heading;
-      while (dh > Math.PI) dh -= 2 * Math.PI;
-      while (dh < -Math.PI) dh += 2 * Math.PI;
-      heading += dh * Math.min(1, (dt || 0.016) * 4);
-      g.rotation.y = heading;
-    });
-  }
-
   // ---------------------------------------------------------------- flows, strips, lamp glows
   finishFlows() {
     if (!this.flows.length) return;
     const paths = this.flows
       .map((f) => {
-        const cum = [0];
-        for (let i = 0; i < f.pts.length - 1; i++) cum.push(cum[i] + f.pts[i].distanceTo(f.pts[i + 1]));
-        return { ...f, cum, L: cum[cum.length - 1] };
+        const cum = [0],
+          nrm = [];
+        for (let i = 0; i < f.pts.length - 1; i++) {
+          cum.push(cum[i] + f.pts[i].distanceTo(f.pts[i + 1]));
+          const d = f.pts[i + 1].clone().sub(f.pts[i]).setY(0);
+          nrm.push(d.lengthSq() > 1e-9 ? V(-d.z, 0, d.x).normalize() : V(0, 0, 0));
+        }
+        return { ...f, cum, nrm, L: cum[cum.length - 1] };
       })
       .filter((p) => p.L > 0.5);
     const parts = [];
     paths.forEach((p, pi) => {
-      const n = Math.max(2, Math.floor(p.L / p.spacing));
-      for (let k = 0; k < n; k++) parts.push({ pi, s0: (k / n) * p.L + this.R() * 0.4, seg: 0 });
+      const rows = p.band ? Math.max(1, Math.round((p.band * 2) / p.spacing)) : 1,
+        n = Math.max(2, Math.floor(p.L / p.spacing)) * rows;
+      for (let k = 0; k < n; k++)
+        parts.push({
+          pi,
+          s0: (k / n) * p.L + this.R() * p.spacing,
+          u: p.band ? (this.R() * 2 - 1) * p.band : 0,
+          seg: 0,
+          w: 0.85 + this.R() * 0.3, // flocs are not all the same size
+        });
     });
-    const pos = new Float32Array(parts.length * 3),
-      colA = new Float32Array(parts.length * 3),
+    const N = parts.length,
+      pos = new Float32Array(N * 3),
+      colA = new Float32Array(N * 3),
+      size = new Float32Array(N).fill(1),
+      alpha = new Float32Array(N).fill(1),
       c = new THREE.Color();
     parts.forEach((q, i) => {
-      c.set(FLOW_COLORS[paths[q.pi].key] || '#ffffff');
+      c.set(paths[q.pi].look === 'settle' ? SETTLE_COL : FLOW_COLORS[paths[q.pi].key] || '#ffffff');
       colA.set([c.r, c.g, c.b], i * 3);
     });
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('color', new THREE.BufferAttribute(colA, 3));
-    const pts = new THREE.Points(geo, this.M.particles);
+    geo.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
+    geo.setAttribute('aAlpha', new THREE.BufferAttribute(alpha, 1));
+    const pts = new THREE.Points(geo, this.M.flowParticles);
     pts.frustumCulled = false;
     pts.name = 'flow';
     pts.renderOrder = 3;
     this.root.add(pts);
     this.flowPoints = pts;
     const tmp = new THREE.Vector3();
-    this.anims.push((t) => {
-      for (let i = 0; i < parts.length; i++) {
+    const update = (t) => {
+      for (let i = 0; i < N; i++) {
         const q = parts[i],
           p = paths[q.pi],
           s = (q.s0 + t * p.speed) % p.L;
@@ -2833,12 +2893,32 @@ class Plant {
         q.seg = k;
         const f = (s - p.cum[k]) / Math.max(1e-6, p.cum[k + 1] - p.cum[k]);
         tmp.copy(p.pts[k]).lerp(p.pts[k + 1], f);
+        if (q.u) tmp.addScaledVector(p.nrm[k], q.u);
         pos[i * 3] = tmp.x;
         pos[i * 3 + 1] = tmp.y;
         pos[i * 3 + 2] = tmp.z;
+        const g = s / p.L; // 0 at the start of the path, 1 at its end
+        if (p.look === 'floc') {
+          // pin flocs grow into large, darker flocs along the flocculator
+          size[i] = (0.7 + 1.9 * g) * q.w;
+          alpha[i] = 1;
+          c.copy(FLOC_A).lerp(FLOC_B, g);
+          colA[i * 3] = c.r;
+          colA[i * 3 + 1] = c.g;
+          colA[i * 3 + 2] = c.b;
+        } else if (p.look === 'settle') {
+          // flocs drop out of sight on their way along the tank; clear water reaches the outlet
+          size[i] = (1.35 - 0.6 * g) * q.w;
+          alpha[i] = 1 - smooth(0.12, 0.72, g);
+        }
       }
       geo.attributes.position.needsUpdate = true;
-    });
+      geo.attributes.aSize.needsUpdate = true;
+      geo.attributes.aAlpha.needsUpdate = true;
+      geo.attributes.color.needsUpdate = true;
+    };
+    update(0); // in place also while the animation is paused
+    this.anims.push(update);
   }
   finishStrips() {
     const g = this.group('strips');
@@ -2934,8 +3014,9 @@ export function buildPlant(spec, M, colors) {
     bounds: box,
     dispose() {
       p.root.traverse((o) => {
-        if (o.geometry) o.geometry.dispose();
+        if (o.geometry && o.geometry !== RING_GEO) o.geometry.dispose();
       });
+      p.ownMats.forEach((m) => m.dispose());
     },
   };
 }
